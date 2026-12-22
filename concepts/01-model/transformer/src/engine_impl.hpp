@@ -54,6 +54,7 @@ struct LayerRefs {
 struct KvData {
   size_t n = 0;    // tokens seen so far
   size_t cap = 0;  // slots per layer, a multiple of 8, at least the attention window
+  size_t win = 0;  // trades each new trade attends to: the model window, or a smaller cache budget
   CacheFormat fmt = CacheFormat::Fp32;
   size_t gs = 0, ng = 0;  // int8: values sharing one scale, and number of such groups per vector (d / gs)
   std::vector<float> kt, v;           // Fp32
@@ -72,6 +73,7 @@ struct KvData {
 struct PagedData {
   size_t n = 0;       // tokens seen
   size_t cap = 0;     // slots in the ring: window rounded up to a multiple of the page size
+  size_t win = 0;     // trades each new trade attends to: the model window, or a smaller cache budget
   size_t P = 0;       // slots per page
   size_t np = 0;      // pages in the ring (cap / P)
   CacheFormat fmt = CacheFormat::Fp32;

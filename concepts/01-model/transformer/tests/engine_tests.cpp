@@ -1187,3 +1187,93 @@ NC_TEST(a_cache_keeps_its_pool_alive) {
   NC_CHECK(weak.expired());
   NC_CHECK(!e.make_paged_cache(c, std::shared_ptr<PagePool>(), CacheFormat::Fp32, 16));  // no pool at all
 }
+
+// ---- a smaller cache budget (plain recency eviction) ----
+
+NC_TEST(a_budget_cache_equals_a_model_with_that_smaller_window) {
+  if (!avx2_available()) return;
+  // Same weights, window 64 in the file. A cache with budget K must give exactly what a model whose window IS K gives.
+  const Weights big = make_model(Cfg{32, 2, 4, 64, 64, 0.6}, 17);
+  Engine e_big;
+  std::string err;
+  NC_CHECK(e_big.init(big, 8, &err));
+  const auto t = random_tokens(400, 5);
+  for (size_t K : {1, 5, 8, 13, 16, 33, 63, 64}) {
+    Weights small = big;
+    small.window = static_cast<uint32_t>(K);
+    Engine e_small;
+    NC_CHECK(e_small.init(small, 8, &err));
+    for (CacheFormat f : kFormats) {
+      KvCache budget, window;
+      NC_CHECK(e_big.make_cache(budget, f, K));
+      NC_CHECK(e_small.make_cache(window, f));
+      size_t bad = 0;
+      for (const Token& tok : t) {
+        float a[2], b[2];
+        NC_CHECK(e_big.step(budget, tok, a));
+        NC_CHECK(e_small.step(window, tok, b));
+        if (!bits_equal(a, b, 2)) ++bad;
+      }
+      if (bad) std::printf("    budget %zu format %d: %zu outputs differ\n", K, static_cast<int>(f), bad);
+      NC_CHECK_EQ(bad, 0u);
+      NC_CHECK_EQ(budget.bytes(), window.bytes());
+    }
+  }
+}
+
+NC_TEST(a_budget_changes_the_answer_and_the_memory) {
+  if (!avx2_available()) return;
+  const Weights w = make_model(Cfg{32, 2, 4, 64, 64, 0.6}, 3);
+  Engine e;
+  std::string err;
+  NC_CHECK(e.init(w, 8, &err));
+  KvCache full, half, over;
+  NC_CHECK(e.make_cache(full));
+  NC_CHECK(e.make_cache(half, CacheFormat::Fp32, 32));
+  NC_CHECK(e.make_cache(over, CacheFormat::Fp32, 1000));  // larger than the window: the window wins
+  NC_CHECK_EQ(full.bytes(), static_cast<size_t>(2 * 2 * 64 * 32 * 4));
+  NC_CHECK_EQ(half.bytes(), static_cast<size_t>(2 * 2 * 32 * 32 * 4));
+  NC_CHECK_EQ(over.bytes(), full.bytes());
+  const auto t = random_tokens(200, 2);
+  size_t differ = 0, same_over = 0;
+  for (size_t i = 0; i < t.size(); ++i) {
+    float a[2], b[2], c[2];
+    NC_CHECK(e.step(full, t[i], a));
+    NC_CHECK(e.step(half, t[i], b));
+    NC_CHECK(e.step(over, t[i], c));
+    if (i >= 40 && !bits_equal(a, b, 2)) ++differ;
+    if (bits_equal(a, c, 2)) ++same_over;
+  }
+  NC_CHECK(differ > 100);            // once the budget bites the answers really differ
+  NC_CHECK_EQ(same_over, t.size());  // a budget above the window changes nothing
+}
+
+NC_TEST(a_paged_budget_cache_equals_the_flat_budget_cache_and_holds_fewer_pages) {
+  if (!avx2_available()) return;
+  const Weights w = make_model(Cfg{}, 4);  // window 128
+  Engine e;
+  std::string err;
+  NC_CHECK(e.init(w, 8, &err));
+  const auto t = random_tokens(500, 6);
+  for (CacheFormat f : kFormats) {
+    for (size_t P : {8, 16, 32}) {
+      for (size_t K : {20, 48, 64}) {
+        auto poolp = std::make_shared<PagePool>();
+        NC_CHECK(make_pool(e, f, P, 64, *poolp));
+        PagedCache paged;
+        KvCache flat;
+        NC_CHECK(e.make_paged_cache(paged, poolp, f, P, MemoryPolicy::ResetOnRefusal, K));
+        NC_CHECK(e.make_cache(flat, f, K));
+        size_t bad = 0;
+        for (const Token& tok : t) {
+          float a[2], b[2];
+          NC_CHECK(e.step(paged, tok, a));
+          NC_CHECK(e.step(flat, tok, b));
+          if (!bits_equal(a, b, 2)) ++bad;
+        }
+        NC_CHECK_EQ(bad, 0u);
+        NC_CHECK_EQ(paged.pages_held(), ceil_div(K, P));
+      }
+    }
+  }
+}

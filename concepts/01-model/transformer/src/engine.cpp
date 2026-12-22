@@ -146,11 +146,12 @@ void KvCache::reset() {
   if (d_) d_->kv.n = 0;
 }
 
-bool Engine::make_cache(KvCache& cache, CacheFormat fmt) const {
+bool Engine::make_cache(KvCache& cache, CacheFormat fmt, size_t budget) const {
   if (!s_) return false;
   const detail::Config& c = s_->m.cfg;
   auto d = std::make_unique<KvCache::Data>();
-  d->kv.cap = (static_cast<size_t>(c.window) + 7) / 8 * 8;
+  d->kv.win = budget ? std::min(budget, static_cast<size_t>(c.window)) : static_cast<size_t>(c.window);
+  d->kv.cap = (d->kv.win + 7) / 8 * 8;
   d->kv.fmt = fmt;
   const size_t per_layer = static_cast<size_t>(c.d) * d->kv.cap;
   if (fmt == CacheFormat::Fp32) {
@@ -225,14 +226,15 @@ bool Engine::page_bytes(CacheFormat fmt, size_t page_slots, size_t* bytes) const
 }
 
 bool Engine::make_paged_cache(PagedCache& cache, const std::shared_ptr<PagePool>& pool, CacheFormat fmt, size_t page_slots,
-                              MemoryPolicy policy) const {
+                              MemoryPolicy policy, size_t budget) const {
   size_t need = 0;
   if (!pool || !page_bytes(fmt, page_slots, &need) || pool->page_bytes() != need) return false;
   const detail::Config& c = s_->m.cfg;
   auto d = std::make_unique<PagedCache::Data>();
   detail::PagedData& k = d->kv;
   k.P = page_slots;
-  k.cap = (static_cast<size_t>(c.window) + page_slots - 1) / page_slots * page_slots;
+  k.win = budget ? std::min(budget, static_cast<size_t>(c.window)) : static_cast<size_t>(c.window);
+  k.cap = (k.win + page_slots - 1) / page_slots * page_slots;
   k.np = k.cap / k.P;
   if (k.np > detail::kMaxPages) return false;
   k.fmt = fmt;

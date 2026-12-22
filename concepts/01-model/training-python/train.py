@@ -55,6 +55,7 @@ def main():
     ap.add_argument("--batch", type=int, default=64)
     ap.add_argument("--lr", type=float, default=2e-3)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--window", type=int, default=128, help="attention window (the cache-size baselines train a smaller one)")
     ap.add_argument("--events", default=os.environ.get("NC_EVENTS", "/root/ev_full"))
     ap.add_argument("--out", default="/root/nc-models")
     args = ap.parse_args()
@@ -71,7 +72,7 @@ def main():
     vt, vy, _, _ = data.sample(val_files, buckets, 600, SEQ_LEN, np.random.default_rng(999))
     vy = (vy - y_mean) / y_std
 
-    model = build(args.kind)
+    model = build(args.kind, window=args.window) if args.kind == "transformer" else build(args.kind)
     print(f"{args.kind}: {count_params(model)} parameters", flush=True)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=args.lr, total_steps=args.steps, pct_start=0.05)

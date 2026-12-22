@@ -122,7 +122,9 @@ class Engine {
   bool predict_last(Impl impl, const Token* toks, size_t L, float* out);
 
   // Streaming mode. Makes an empty cache sized for this model (window rounded up to a multiple of 8).
-  bool make_cache(KvCache& cache, CacheFormat fmt = CacheFormat::Fp32) const;
+  // `budget` > 0 keeps only the latest min(budget, window) trades: a smaller cache that attends to fewer trades (plain
+  // recency eviction). Its output equals a model run with that smaller window; 0 means the model's own window.
+  bool make_cache(KvCache& cache, CacheFormat fmt = CacheFormat::Fp32, size_t budget = 0) const;
 
   // Feeds ONE new token and writes the model output for it (n_targets floats, standardised). The result is
   // bit-for-bit what forward_all would give for this position if it were run over the instrument's whole
@@ -136,7 +138,7 @@ class Engine {
   // until the first step. Refuses (returns false) a mismatched or uninitialised pool, or a page size that would need
   // more than 64 pages per window.
   bool make_paged_cache(PagedCache& cache, const std::shared_ptr<PagePool>& pool, CacheFormat fmt, size_t page_slots,
-                        MemoryPolicy policy = MemoryPolicy::ResetOnRefusal) const;
+                        MemoryPolicy policy = MemoryPolicy::ResetOnRefusal, size_t budget = 0) const;
   // As step() above. Also returns false when the next trade needs a page the pool cannot give; what happens to the
   // cache then depends on its MemoryPolicy.
   bool step(PagedCache& cache, const Token& tok, float* out);

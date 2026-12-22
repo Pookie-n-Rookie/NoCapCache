@@ -72,12 +72,12 @@ Tick a box when the task is done and checked.
 - [x] Waste and instruments per GB against fixed blocks
 
 ### Phase 6: market-aware eviction
-- [ ] Importance scoring against most-recent
-- [ ] Prediction quality at equal cache size, including a null result if any
+- [x] Importance scoring against most-recent
+- [x] Prediction quality at equal cache size, including a null result if any
 
 ### Phase 7: many instruments
-- [ ] Latency against instrument count (the cache-cliff chart) for every cache method
-- [ ] Synthetic scale-up to 1,000 and 5,000 instruments, for speed and memory only
+- [x] Latency against instrument count (the cache-cliff chart) for every cache method
+- [x] Synthetic scale-up to 1,000 and 5,000 instruments, for speed and memory only
 
 ### Phase 8: threading
 - [ ] SPSC queue with ThreadSanitizer clean

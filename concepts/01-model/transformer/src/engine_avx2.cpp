@@ -119,6 +119,7 @@ struct KvView {
   size_t pslots;   // slots per page
   size_t npages;
   size_t kstride;  // distance between two rows of keys inside a page
+  size_t window;   // how many of the latest trades (including this one) are attended to
   const float* const* kp = nullptr;  // fp32: per page, keys [d][kstride]
   const float* const* vp = nullptr;  //       per page, values [pslots][d]
   // int8 storage (used when Q8 is true): same layout with int8 values, plus one float scale per group of gs values
@@ -135,7 +136,7 @@ template <bool Q8>
 void attend(const Model& m, float* sb, const KvView& kv, size_t i, int head, float* o) {
   const Config& c = m.cfg;
   const int d = c.d, hd = c.hd;
-  const size_t jlo = i + 1 > static_cast<size_t>(c.window) ? i + 1 - c.window : 0;
+  const size_t jlo = i + 1 > kv.window ? i + 1 - kv.window : 0;
   const size_t c0 = jlo & ~static_cast<size_t>(7);
   const float* q = kv.q + head * hd;
   const size_t grp = Q8 ? static_cast<size_t>(head) * hd / kv.gs : 0;  // which scale group this head belongs to
@@ -308,7 +309,7 @@ void forward_avx2(const Model& m, Scratch& s, const Token* t, size_t L, size_t f
     for (size_t i = from; i < L; ++i) {
       const float* kpg[1] = {s.kt.data()};
       const float* vpg[1] = {s.v.data()};
-      KvView kv{&s.q[i * d], SIZE_MAX, SIZE_MAX, 1, s.lpad};
+      KvView kv{&s.q[i * d], SIZE_MAX, SIZE_MAX, 1, s.lpad, static_cast<size_t>(c.window)};
       kv.kp = kpg, kv.vp = vpg;
       for (int hh = 0; hh < c.heads; ++hh) attend<false>(m, s.sbuf.data(), kv, i, hh, s.att.data() + hh * c.hd);
       block_tail(m, p, s, x + i * d);
@@ -375,7 +376,7 @@ void step_core(const Model& m, Scratch& s, Store& st, const Token& tok, float* o
     layer_norm(x, p.ln1_g.data(), p.ln1_b.data(), d, h);
     linear(h, p.wqkv.data(), p.bqkv.data(), qkv, d, 3 * d);
     st.refs(l, d, r);
-    KvView kv{qkv, st.cap, st.pslots(), st.npages(), stride};
+    KvView kv{qkv, st.cap, st.pslots(), st.npages(), stride, st.win};
     if (!q8) {
       std::memcpy(&r.v[pg][off * d], qkv + 2 * d, sizeof(float) * d);
       for (int e = 0; e < d; ++e) r.k[pg][static_cast<size_t>(e) * stride + off] = qkv[d + e];

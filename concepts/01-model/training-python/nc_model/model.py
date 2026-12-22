@@ -89,9 +89,9 @@ def count_params(m):
     return sum(p.numel() for p in m.parameters())
 
 
-def build(kind):
+def build(kind, window=WINDOW):
     if kind == "transformer":
-        return TinyTransformer()
+        return TinyTransformer(window=window)
     if kind == "gru":
         return GRUModel()
     raise ValueError(kind)
