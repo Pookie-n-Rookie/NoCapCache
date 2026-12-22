@@ -33,6 +33,7 @@ namespace {
 struct Cfg {
   uint32_t d = 32, layers = 2, heads = 4, ff = 64, window = 128;
   double wstd = 0.5;  // spread of the random weights
+  uint32_t kvh = 0;   // key/value heads (0: one per query head, the ordinary model)
 };
 
 void add(Weights& w, const std::string& name, std::vector<uint32_t> dims, std::mt19937& rng, double mean, double sd) {
@@ -54,6 +55,7 @@ Weights make_model(const Cfg& c, unsigned seed, bool zero = false) {
   w.y_std = {0.5, 1.5};
   const double s = zero ? 0.0 : c.wstd, ls = zero ? 0.0 : 0.2;
   const uint32_t d = c.d, ff = c.ff;
+  const uint32_t qkv_rows = d + 2 * (c.kvh ? c.kvh : c.heads) * (d / c.heads);
   add(w, "embed.emb_price.weight", {17, d}, rng, 0, s);
   add(w, "embed.emb_size.weight", {16, d}, rng, 0, s);
   add(w, "embed.emb_dt.weight", {12, d}, rng, 0, s);
@@ -62,8 +64,8 @@ Weights make_model(const Cfg& c, unsigned seed, bool zero = false) {
     const std::string p = "blocks." + std::to_string(i) + ".";
     add(w, p + "ln1.weight", {d}, rng, zero ? 0 : 1, ls);
     add(w, p + "ln1.bias", {d}, rng, 0, ls);
-    add(w, p + "qkv.weight", {3 * d, d}, rng, 0, s);
-    add(w, p + "qkv.bias", {3 * d}, rng, 0, ls);
+    add(w, p + "qkv.weight", {qkv_rows, d}, rng, 0, s);
+    add(w, p + "qkv.bias", {qkv_rows}, rng, 0, ls);
     add(w, p + "proj.weight", {d, d}, rng, 0, s);
     add(w, p + "proj.bias", {d}, rng, 0, ls);
     add(w, p + "ln2.weight", {d}, rng, zero ? 0 : 1, ls);
@@ -1276,4 +1278,254 @@ NC_TEST(a_paged_budget_cache_equals_the_flat_budget_cache_and_holds_fewer_pages)
       }
     }
   }
+}
+
+// ---- grouped-query attention: several query heads share one key/value head ----
+
+namespace {
+// An ordinary model (one key/value head per query head) whose key and value weights are the grouped model's, copied
+// to every query head of the group. The two must give identical answers.
+Weights expand_to_full(const Weights& g) {
+  Weights f = g;
+  const uint32_t d = g.d_model, heads = g.n_heads, hd = d / heads, kvh = kv_heads(g), per = heads / kvh;
+  for (uint32_t l = 0; l < g.n_layers; ++l) {
+    const std::string p = "blocks." + std::to_string(l) + ".";
+    const Tensor& w = g.tensors.at(p + "qkv.weight");
+    const Tensor& b = g.tensors.at(p + "qkv.bias");
+    Tensor nw, nb;
+    nw.dims = {3 * d, d}, nb.dims = {3 * d};
+    nw.data.assign(w.data.begin(), w.data.begin() + static_cast<size_t>(d) * d);  // queries
+    nb.data.assign(b.data.begin(), b.data.begin() + d);
+    for (uint32_t part = 0; part < 2; ++part)  // keys, then values
+      for (uint32_t h = 0; h < heads; ++h) {
+        const size_t src = d + part * kvh * hd + (h / per) * hd;
+        nw.data.insert(nw.data.end(), w.data.begin() + src * d, w.data.begin() + (src + hd) * d);
+        nb.data.insert(nb.data.end(), b.data.begin() + src, b.data.begin() + src + hd);
+      }
+    f.tensors[p + "qkv.weight"] = std::move(nw);
+    f.tensors[p + "qkv.bias"] = std::move(nb);
+  }
+  return f;
+}
+
+const Cfg kGqaConfigs[] = {Cfg{32, 2, 4, 64, 128, 0.5, 2}, Cfg{32, 2, 4, 64, 128, 0.5, 1}, Cfg{32, 2, 4, 64, 10, 0.5, 2},
+                           Cfg{64, 3, 8, 96, 20, 0.5, 2}, Cfg{64, 2, 8, 96, 129, 0.5, 4}, Cfg{16, 1, 2, 24, 5, 0.5, 1},
+                           Cfg{32, 2, 4, 64, 128, 2.0, 2}};
+}  // namespace
+
+NC_TEST(kv_heads_are_read_from_the_shape_of_the_qkv_matrix) {
+  NC_CHECK_EQ(kv_heads(make_model(Cfg{}, 1)), 4u);
+  NC_CHECK_EQ(kv_heads(make_model(Cfg{32, 2, 4, 64, 128, 0.5, 2}, 1)), 2u);
+  NC_CHECK_EQ(kv_heads(make_model(Cfg{32, 2, 4, 64, 128, 0.5, 1}, 1)), 1u);
+  NC_CHECK_EQ(kv_heads(make_model(Cfg{64, 2, 8, 96, 20, 0.5, 2}, 1)), 2u);
+  Weights w = make_model(Cfg{}, 1);
+  w.tensors.erase("blocks.0.qkv.weight");
+  NC_CHECK_EQ(kv_heads(w), 0u);
+}
+
+NC_TEST(a_grouped_model_equals_an_ordinary_model_with_copied_key_value_weights) {
+  if (!avx2_available()) return;
+  // Reference and vector code, whole sequences and the streaming cache, every storage format: nothing may differ by a bit.
+  for (const Cfg& c : kGqaConfigs) {
+    if (c.wstd > 1.5) continue;
+    const Weights g = make_model(c, 31);
+    const Weights f = expand_to_full(g);
+    Engine eg, ef;
+    std::string err;
+    NC_CHECK(eg.init(g, 300, &err));
+    NC_CHECK(ef.init(f, 300, &err));
+    const auto t = random_tokens(300, 12);
+    for (Impl impl : {Impl::Reference, Impl::Avx2}) {
+      std::vector<float> a(300 * 2), b(300 * 2);
+      NC_CHECK(eg.forward_all(impl, t.data(), t.size(), a.data()));
+      NC_CHECK(ef.forward_all(impl, t.data(), t.size(), b.data()));
+      NC_CHECK(bits_equal(a.data(), b.data(), a.size()));
+    }
+    for (CacheFormat fmt : kFormats) {
+      KvCache cg, cf;
+      NC_CHECK(eg.make_cache(cg, fmt));
+      NC_CHECK(ef.make_cache(cf, fmt));
+      size_t bad = 0;
+      for (const Token& tok : t) {
+        float x[2], y[2];
+        NC_CHECK(eg.step(cg, tok, x));
+        NC_CHECK(ef.step(cf, tok, y));
+        if (!bits_equal(x, y, 2)) ++bad;
+      }
+      if (bad) std::printf("    kvh=%u heads=%u format=%d: %zu outputs differ\n", c.kvh, c.heads, static_cast<int>(fmt), bad);
+      NC_CHECK_EQ(bad, 0u);
+    }
+  }
+}
+
+NC_TEST(a_grouped_model_is_not_the_same_as_one_with_the_groups_swapped) {
+  // Guards the test above: if the head-to-group mapping were wrong, these two models would still have to differ.
+  const Weights g = make_model(Cfg{32, 2, 4, 64, 128, 0.5, 2}, 31);
+  Weights f = expand_to_full(g);
+  Tensor& w = f.tensors.at("blocks.0.qkv.weight");
+  const size_t d = 32, hd = 8;
+  for (size_t i = 0; i < hd * d; ++i) std::swap(w.data[(d + 0 * hd) * d + i], w.data[(d + 3 * hd) * d + i]);  // keys of head 0 and head 3
+  Engine eg, ef;
+  std::string err;
+  NC_CHECK(eg.init(g, 100, &err));
+  NC_CHECK(ef.init(f, 100, &err));
+  const auto t = random_tokens(100, 3);
+  std::vector<float> a(200), b(200);
+  NC_CHECK(eg.forward_all(Impl::Reference, t.data(), t.size(), a.data()));
+  NC_CHECK(ef.forward_all(Impl::Reference, t.data(), t.size(), b.data()));
+  NC_CHECK(!bits_equal(a.data(), b.data(), a.size()));
+}
+
+NC_TEST(grouped_avx2_matches_reference) {
+  if (!avx2_available()) return;
+  for (const Cfg& c : kGqaConfigs) {
+    const Weights w = make_model(c, 11);
+    Engine e;
+    std::string err;
+    NC_CHECK(e.init(w, 300, &err));
+    for (size_t L : {1, 7, 8, 9, 17, 130, 300}) {
+      const auto t = random_tokens(L, static_cast<unsigned>(L));
+      std::vector<float> a(L * 2), b(L * 2);
+      NC_CHECK(e.forward_all(Impl::Reference, t.data(), L, a.data()));
+      NC_CHECK(e.forward_all(Impl::Avx2, t.data(), L, b.data()));
+      for (size_t i = 0; i < L * 2; ++i) NC_CHECK(std::isfinite(b[i]) && close(b[i], a[i], c.wstd > 1.5 ? 5e-3 : 2e-4));
+    }
+  }
+}
+
+NC_TEST(a_grouped_cache_equals_full_recompute_bit_for_bit) {
+  if (!avx2_available()) return;
+  for (const Cfg& c : kGqaConfigs) {
+    const size_t bad = stream_mismatches(c, 700, 3);
+    if (bad) std::printf("    kvh=%u heads=%u window=%u: %zu of 700 outputs differ\n", c.kvh, c.heads, c.window, bad);
+    NC_CHECK_EQ(bad, 0u);
+  }
+}
+
+NC_TEST(grouped_int8_cache_matches_fake_quantised_reference) {
+  if (!avx2_available()) return;
+  for (CacheFormat fmt : kInt8Formats)
+    for (const Cfg& c : kGqaConfigs) {
+      if (c.wstd > 1.5) continue;
+      const DiffStats st = int8_vs_reference(c, fmt, 500, 9);
+      NC_CHECK(st.median < 2e-5);
+      NC_CHECK(st.p90 < 2e-2);
+    }
+}
+
+NC_TEST(grouped_paged_caches_equal_flat_caches_bit_for_bit) {
+  if (!avx2_available()) return;
+  for (const Cfg& c : kGqaConfigs) {
+    if (c.wstd > 1.5) continue;
+    const Weights w = make_model(c, 21);
+    Engine e;
+    std::string err;
+    NC_CHECK(e.init(w, 16, &err));
+    const auto t = random_tokens(400, 4);
+    for (CacheFormat f : kFormats)
+      for (size_t P : {8, 32}) {
+        if (ceil_div(c.window, P) > 64) continue;
+        auto poolp = std::make_shared<PagePool>();
+        NC_CHECK(make_pool(e, f, P, 64, *poolp));
+        KvCache flat;
+        PagedCache paged;
+        NC_CHECK(e.make_cache(flat, f));
+        NC_CHECK(e.make_paged_cache(paged, poolp, f, P));
+        size_t bad = 0;
+        for (const Token& tok : t) {
+          float a[2], b[2];
+          NC_CHECK(e.step(flat, tok, a));
+          NC_CHECK(e.step(paged, tok, b));
+          if (!bits_equal(a, b, 2)) ++bad;
+        }
+        NC_CHECK_EQ(bad, 0u);
+      }
+  }
+}
+
+NC_TEST(a_grouped_budget_cache_equals_a_model_with_that_smaller_window) {
+  if (!avx2_available()) return;
+  const Weights big = make_model(Cfg{32, 2, 4, 64, 64, 0.6, 2}, 17);
+  Engine e_big;
+  std::string err;
+  NC_CHECK(e_big.init(big, 8, &err));
+  const auto t = random_tokens(300, 5);
+  for (size_t K : {5, 16, 33}) {
+    Weights small = big;
+    small.window = static_cast<uint32_t>(K);
+    Engine e_small;
+    NC_CHECK(e_small.init(small, 8, &err));
+    for (CacheFormat f : kFormats) {
+      KvCache budget, window;
+      NC_CHECK(e_big.make_cache(budget, f, K));
+      NC_CHECK(e_small.make_cache(window, f));
+      for (const Token& tok : t) {
+        float a[2], b[2];
+        NC_CHECK(e_big.step(budget, tok, a));
+        NC_CHECK(e_small.step(window, tok, b));
+        NC_CHECK(bits_equal(a, b, 2));
+      }
+    }
+  }
+}
+
+NC_TEST(grouped_cache_memory_is_what_the_arithmetic_says) {
+  std::string err;
+  size_t fp32[3] = {}, i8h[3] = {};
+  int idx = 0;
+  for (uint32_t kvh : {4u, 2u, 1u}) {
+    const Weights w = make_model(Cfg{32, 2, 4, 64, 128, 0.5, kvh}, 1);
+    Engine e;
+    NC_CHECK(e.init(w, 8, &err));
+    KvCache a, b, c;
+    NC_CHECK(e.make_cache(a, CacheFormat::Fp32));
+    NC_CHECK(e.make_cache(b, CacheFormat::Int8PerHead));
+    NC_CHECK(e.make_cache(c, CacheFormat::Int8PerToken));
+    fp32[idx] = a.bytes(), i8h[idx] = b.bytes();
+    const size_t kvd = kvh * 8;
+    NC_CHECK_EQ(a.bytes(), 2u * 2u * 128u * kvd * 4u);                              // layers x (keys + values) x slots x width x 4
+    NC_CHECK_EQ(b.bytes(), 2u * (2u * 128u * kvd + 2u * 128u * kvh * 4u));          // int8 values + one float scale per head per slot
+    NC_CHECK_EQ(c.bytes(), 2u * (2u * 128u * kvd + 2u * 128u * 1u * 4u));           // one scale per token
+    ++idx;
+  }
+  NC_CHECK_EQ(fp32[0], fp32[1] * 2);
+  NC_CHECK_EQ(fp32[0], fp32[2] * 4);
+  NC_CHECK_EQ(fp32[0], 65536u);
+  NC_CHECK(i8h[1] < i8h[0] && i8h[2] < i8h[1]);
+}
+
+NC_TEST(paged_pages_shrink_with_the_key_value_width) {
+  std::string err;
+  size_t bytes[3] = {};
+  int idx = 0;
+  for (uint32_t kvh : {4u, 2u, 1u}) {
+    const Weights w = make_model(Cfg{32, 2, 4, 64, 128, 0.5, kvh}, 1);
+    Engine e;
+    NC_CHECK(e.init(w, 8, &err));
+    size_t pb = 0;
+    NC_CHECK(e.page_bytes(CacheFormat::Fp32, 16, &pb));
+    bytes[idx++] = pb;
+    NC_CHECK_EQ(pb, 2u * 2u * 16u * (kvh * 8u) * 4u);
+  }
+  NC_CHECK_EQ(bytes[0], bytes[1] * 2);
+  NC_CHECK_EQ(bytes[0], bytes[2] * 4);
+}
+
+NC_TEST(a_key_value_width_that_fits_no_head_count_is_refused) {
+  Weights w = make_model(Cfg{32, 2, 4, 64, 128, 0.5, 2}, 1);
+  Engine e;
+  std::string err;
+  NC_CHECK(e.init(w, 8, &err));
+  Weights three = make_model(Cfg{32, 2, 4, 64, 128, 0.5, 3}, 1);  // 3 does not divide 4 heads
+  NC_CHECK(!e.init(three, 8, &err));
+  NC_CHECK(!err.empty());
+  Weights odd = w;  // rows that are not d + 2 * k * head size
+  for (uint32_t l = 0; l < 2; ++l) {
+    const std::string p = "blocks." + std::to_string(l) + ".";
+    odd.tensors[p + "qkv.weight"].dims = {32 + 2 * 12, 32};
+    odd.tensors[p + "qkv.weight"].data.resize(static_cast<size_t>(32 + 24) * 32);
+    odd.tensors[p + "qkv.bias"].dims = {32 + 24};
+    odd.tensors[p + "qkv.bias"].data.resize(32 + 24);
+  }
+  NC_CHECK(!e.init(odd, 8, &err));
 }

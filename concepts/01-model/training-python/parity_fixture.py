@@ -2,6 +2,8 @@
 
   python parity_fixture.py random OUT_DIR      small random-weight models of several shapes (no data needed)
   python parity_fixture.py trained OUT_DIR     the trained transformer on real test-day chunks
+                                               (NC_MODELS picks the model folder; NC_WINDOW its window, default 128;
+                                               grouped key/value heads are read from the weights)
 
 Writes NAME.ncw (weights) and NAME.ncp (fixture) for each case; then run nc_parity WEIGHTS FIXTURE.
 """
@@ -14,7 +16,7 @@ import numpy as np
 import torch
 
 from nc_model import tokens as tk
-from nc_model.model import TinyTransformer
+from nc_model.model import TinyTransformer, kv_heads_of_state
 from nc_model.weights_io import TRANSFORMER, write_weights
 
 
@@ -52,7 +54,10 @@ def main():
         cases = [("r_default", dict(), 6, 40), ("r_smallwin", dict(window=10), 6, 37),
                  ("r_wide", dict(d=64, heads=4, ff=96, layers=3, window=20), 4, 45),
                  ("r_onehead", dict(d=16, heads=2, ff=24, layers=1, window=5), 6, 13),
-                 ("r_len1", dict(window=128), 4, 1), ("r_long", dict(window=128), 2, 300)]
+                 ("r_len1", dict(window=128), 4, 1), ("r_long", dict(window=128), 2, 300),
+                 # grouped-query attention: two shared key/value heads, one shared head, and 8 query heads over 2 groups
+                 ("r_gqa2", dict(kv_heads=2), 6, 40), ("r_gqa1", dict(kv_heads=1, window=10), 6, 37),
+                 ("r_gqa_wide", dict(d=64, heads=8, ff=96, layers=3, window=20, kv_heads=2), 4, 45)]
         for name, kw, n, L in cases:
             torch.manual_seed(len(name))
             model = TinyTransformer(**kw)
@@ -71,8 +76,9 @@ def main():
         buckets = tk.Buckets(np.array(m["ret_edges"]), np.array(m["size_edges"]), np.array(m["dt_edges"]))
         files = data.usable(ev.list_files(events, data.TEST_DAYS), 256)
         toks, *_ = data.sample(files, buckets, 40, 256, np.random.default_rng(99))
-        model = TinyTransformer()
-        model.load_state_dict(torch.load(os.path.join(models, "transformer.pt"), map_location="cpu"))
+        state = torch.load(os.path.join(models, "transformer.pt"), map_location="cpu")
+        model = TinyTransformer(window=int(os.environ.get("NC_WINDOW", 128)), kv_heads=kv_heads_of_state(state))
+        model.load_state_dict(state)
         model.eval()
         with torch.no_grad():
             y = model(torch.from_numpy(toks.astype(np.int64))).numpy().astype("<f4")

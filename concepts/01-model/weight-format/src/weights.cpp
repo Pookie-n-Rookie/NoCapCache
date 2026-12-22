@@ -245,6 +245,18 @@ bool write_weights(const std::string& path, const Weights& w, std::string* err) 
   return true;
 }
 
+uint32_t kv_heads(const Weights& w) {
+  const auto it = w.tensors.find("blocks.0.qkv.weight");
+  if (it == w.tensors.end() || w.n_heads == 0 || w.d_model % w.n_heads != 0) return 0;
+  const std::vector<uint32_t>& dm = it->second.dims;
+  const uint32_t d = w.d_model, hd = d / w.n_heads;
+  if (dm.size() != 2 || dm[1] != d || dm[0] <= d || (dm[0] - d) % 2 != 0) return 0;
+  const uint32_t kvd = (dm[0] - d) / 2;
+  if (kvd % hd != 0) return 0;
+  const uint32_t kvh = kvd / hd;
+  return (kvh == 0 || w.n_heads % kvh != 0) ? 0 : kvh;
+}
+
 bool check_shapes(const Weights& w, std::string* err) {
   auto need = [&](const std::string& name, std::vector<uint32_t> dims) {
     auto it = w.tensors.find(name);
@@ -261,10 +273,12 @@ bool check_shapes(const Weights& w, std::string* err) {
   if (w.model_type == kTransformer) {
     if (w.n_heads == 0 || d % w.n_heads != 0 || w.n_layers == 0 || w.d_ff == 0 || w.window == 0)
       return set_err(err, "bad transformer config"), false;
+    const uint32_t kvh = kv_heads(w) ? kv_heads(w) : w.n_heads;  // an unreadable shape is reported by the checks below
+    const uint32_t qkv_rows = d + 2 * kvh * (d / w.n_heads);
     for (uint32_t i = 0; i < w.n_layers; ++i) {
       const std::string p = "blocks." + std::to_string(i) + ".";
-      if (!(need(p + "ln1.weight", {d}) && need(p + "ln1.bias", {d}) && need(p + "qkv.weight", {3 * d, d}) &&
-            need(p + "qkv.bias", {3 * d}) && need(p + "proj.weight", {d, d}) && need(p + "proj.bias", {d}) &&
+      if (!(need(p + "ln1.weight", {d}) && need(p + "ln1.bias", {d}) && need(p + "qkv.weight", {qkv_rows, d}) &&
+            need(p + "qkv.bias", {qkv_rows}) && need(p + "proj.weight", {d, d}) && need(p + "proj.bias", {d}) &&
             need(p + "ln2.weight", {d}) && need(p + "ln2.bias", {d}) && need(p + "fc1.weight", {w.d_ff, d}) &&
             need(p + "fc1.bias", {w.d_ff}) && need(p + "fc2.weight", {d, w.d_ff}) && need(p + "fc2.bias", {d})))
         return false;

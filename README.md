@@ -91,7 +91,7 @@ Tick a box when the task is done and checked.
 - [x] SPSC against a mutex queue
 
 ### Phase 10: optional
-- [ ] Shared keys and values (GQA), retrain and stack with int8
+- [x] Shared keys and values (GQA), retrain and stack with int8
 
 ### Phase 11: showcase UI (built last)
 - [ ] Engine writes a metrics stream that never blocks the hot path
@@ -103,3 +103,16 @@ Tick a box when the task is done and checked.
 - [ ] Honest limits and negative results
 - [ ] Short comparison with public industry practice
 - [ ] Final README with measured numbers only
+
+## What did not improve, and known limits
+
+Measured results that were negative or small, kept here so the good numbers are not read alone.
+
+- **Smarter eviction did not beat "keep the latest trades".** Every importance policy (by size, price move, pause, or what the model attended to) scored below plain recency at every cache size. Recency with 64 trades scored R-squared 0.7223 (volatility) and 0.7750 (gap) against 0.7269 and 0.7794 for the full 128.
+- **Shared keys and values (GQA) did not improve quality.** Cache memory fell by 2x and 4x (6,144 bytes per instrument with int8 and one shared head, against 65,536), and quality stayed within about 0.004 R-squared of the ordinary model. Each variant was trained once, so differences of a few thousandths may be training luck. Only a tiny model (head size 8) on one test day was tried.
+- **Dropping stale trades (conflation) costs accuracy.** Keeping every second trade lost about 0.006 to 0.010 R-squared on volatility and 0.019 to 0.026 on the gap target, and the loss grows with more dropping. The burst benchmark replays real timestamps compressed in time, so its 33 to 44 percent drop rates describe a market about 360 times busier than the real day. At real speed conflation would almost never trigger.
+- **Threads scale less than the core count.** With 5 workers, hash assignment gave 2.7 to 2.9 times the single-worker throughput and round robin 2.3 to 2.5 times. Balanced assignment reached 3.5 to 4.5 times. The busiest instrument holds 15.9 percent of all trades, so sharding by instrument alone cannot exceed about 6.3 times. Per-trade processing time also rose from 3.5 to 4.6 microseconds at 5 workers; the cause was not tested.
+- **The lock-free queue did not improve latency for this model.** It moved 8 times more items per second than a mutex queue when there was no work, but with 3 microseconds of model work per item the median and tail latencies were the same.
+- **False sharing in the queue was small.** Padding the queue indices gained 15 percent; the 24 times gain (45.1 against 1.91 ns per increment) was in the isolated counter test.
+- **Tail latency is noisy.** The 99th percentile swung from 0.06 to 137 ms across identical runs, and single-worker speed drifted between sessions (about 265,000 to 181,000 trades per second). Treat tail numbers as machine noise and compare only medians and repeated runs.
+- **Not done yet:** training with several seeds, more test days, a faster int8 kernel, live rebalancing of instruments between workers, the cache-cliff benchmark with the grouped models, and a native Windows build (only WSL2 Ubuntu was used).

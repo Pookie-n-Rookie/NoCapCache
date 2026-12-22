@@ -55,7 +55,8 @@ void fake_quant(double* v, int n, int gs) {
 void forward_ref(const Model& m, const Token* t, size_t L, double* out_all, int group_size) {
   const Config& c = m.cfg;
   const int d = c.d;
-  std::vector<double> x(L * d), h(d), qkv(3 * d), q(L * d), k(L * d), v(L * d), a(L * d), tmp(d), f(c.ff), g(d);
+  const int kvd = c.kvd;
+  std::vector<double> x(L * d), h(d), qkv(d + 2 * kvd), q(L * d), k(L * kvd), v(L * kvd), a(L * d), tmp(d), f(c.ff), g(d);
   for (size_t i = 0; i < L; ++i)
     for (int e = 0; e < d; ++e)
       x[i * d + e] = m.embd[0][static_cast<size_t>(t[i].price) * d + e] + m.embd[1][static_cast<size_t>(t[i].size) * d + e] +
@@ -64,19 +65,21 @@ void forward_ref(const Model& m, const Token* t, size_t L, double* out_all, int 
     const LayerD& p = m.ld[l];
     for (size_t i = 0; i < L; ++i) {
       layer_norm(&x[i * d], p.ln1_g, p.ln1_b, d, h.data());
-      linear(h.data(), p.wqkv, p.bqkv, d, 3 * d, qkv.data());
-      for (int e = 0; e < d; ++e) q[i * d + e] = qkv[e], k[i * d + e] = qkv[d + e], v[i * d + e] = qkv[2 * d + e];
-      if (group_size) fake_quant(&k[i * d], d, group_size), fake_quant(&v[i * d], d, group_size);
+      linear(h.data(), p.wqkv, p.bqkv, d, d + 2 * kvd, qkv.data());
+      for (int e = 0; e < d; ++e) q[i * d + e] = qkv[e];
+      for (int e = 0; e < kvd; ++e) k[i * kvd + e] = qkv[d + e], v[i * kvd + e] = qkv[d + kvd + e];
+      if (group_size) fake_quant(&k[i * kvd], kvd, group_size), fake_quant(&v[i * kvd], kvd, group_size);
     }
     for (size_t i = 0; i < L; ++i) {
       const size_t jlo = i + 1 > static_cast<size_t>(c.window) ? i + 1 - c.window : 0;
       for (int hh = 0; hh < c.heads; ++hh) {
         const double slope = std::pow(2.0, -8.0 * (hh + 1) / c.heads);
+        const int kh = hh / (c.heads / c.kvh);  // the key/value head this query head reads
         std::vector<double> s;
         double mx = -INFINITY;
         for (size_t j = jlo; j <= i; ++j) {
           double dot = 0;
-          for (int e = 0; e < c.hd; ++e) dot += q[i * d + hh * c.hd + e] * k[j * d + hh * c.hd + e];
+          for (int e = 0; e < c.hd; ++e) dot += q[i * d + hh * c.hd + e] * k[j * kvd + kh * c.hd + e];
           s.push_back(dot / std::sqrt(static_cast<double>(c.hd)) - slope * static_cast<double>(i - j));
           mx = std::max(mx, s.back());
         }
@@ -84,7 +87,7 @@ void forward_ref(const Model& m, const Token* t, size_t L, double* out_all, int 
         for (double& z : s) z = std::exp(z - mx), sum += z;
         for (int e = 0; e < c.hd; ++e) {
           double acc = 0;
-          for (size_t j = jlo; j <= i; ++j) acc += s[j - jlo] / sum * v[j * d + hh * c.hd + e];
+          for (size_t j = jlo; j <= i; ++j) acc += s[j - jlo] / sum * v[j * kvd + kh * c.hd + e];
           a[i * d + hh * c.hd + e] = acc;
         }
       }

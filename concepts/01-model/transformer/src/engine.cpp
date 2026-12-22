@@ -50,6 +50,9 @@ bool Engine::init(const Weights& w, size_t max_len, std::string* err) {
   detail::Config& c = s->m.cfg;
   c.d = d, c.layers = static_cast<int>(w.n_layers), c.heads = heads, c.ff = ff, c.window = static_cast<int>(w.window);
   c.hd = hd, c.targets = static_cast<int>(w.y_mean.size());
+  c.kvh = static_cast<int>(kv_heads(w)), c.kvd = c.kvh * hd;  // check_shapes has already made sure this is valid
+  if (c.kvh == 0 || heads % c.kvh) return set_err(err, "bad number of key/value heads"), false;
+  const int qkv_rows = d + 2 * c.kvd;
   for (int i = 0; i < 4; ++i) c.vocab[i] = static_cast<int>(w.vocab[i]);
   auto T = [&](const std::string& n) -> const std::vector<float>& { return w.tensors.at(n).data; };
   const char* en[4] = {"embed.emb_price.weight", "embed.emb_size.weight", "embed.emb_dt.weight", "embed.emb_side.weight"};
@@ -60,7 +63,7 @@ bool Engine::init(const Weights& w, size_t max_len, std::string* err) {
     detail::LayerD g;
     f.ln1_g = T(p + "ln1.weight"), f.ln1_b = T(p + "ln1.bias"), f.ln2_g = T(p + "ln2.weight"), f.ln2_b = T(p + "ln2.bias");
     f.bqkv = T(p + "qkv.bias"), f.bproj = T(p + "proj.bias"), f.b1 = T(p + "fc1.bias"), f.b2 = T(p + "fc2.bias");
-    f.wqkv = transpose(T(p + "qkv.weight"), 3 * d, d);
+    f.wqkv = transpose(T(p + "qkv.weight"), qkv_rows, d);
     f.wproj = transpose(T(p + "proj.weight"), d, d);
     f.w1 = transpose(T(p + "fc1.weight"), ff, d);
     f.w2 = transpose(T(p + "fc2.weight"), d, ff);
@@ -78,9 +81,9 @@ bool Engine::init(const Weights& w, size_t max_len, std::string* err) {
   s->max_len = max_len;
   detail::Scratch& sc = s->sc;
   sc.lpad = (max_len + 7) / 8 * 8 + 8;
-  sc.x.assign(max_len * d, 0.f), sc.q.assign(max_len * d, 0.f), sc.v.assign(max_len * d, 0.f);
-  sc.kt.assign(static_cast<size_t>(d) * sc.lpad, 0.f);
-  sc.att.assign(d, 0.f), sc.hbuf.assign(d, 0.f), sc.fbuf.assign(ff, 0.f), sc.tmp.assign(3 * d, 0.f);
+  sc.x.assign(max_len * d, 0.f), sc.q.assign(max_len * d, 0.f), sc.v.assign(max_len * static_cast<size_t>(c.kvd), 0.f);
+  sc.kt.assign(static_cast<size_t>(c.kvd) * sc.lpad, 0.f);
+  sc.att.assign(d, 0.f), sc.hbuf.assign(d, 0.f), sc.fbuf.assign(ff, 0.f), sc.tmp.assign(static_cast<size_t>(qkv_rows), 0.f);
   sc.sbuf.assign(std::max<size_t>(max_len, w.window) + 32, 0.f);
   s->mean.assign(w.y_mean.begin(), w.y_mean.end());
   s->stdev.assign(w.y_std.begin(), w.y_std.end());
@@ -153,13 +156,13 @@ bool Engine::make_cache(KvCache& cache, CacheFormat fmt, size_t budget) const {
   d->kv.win = budget ? std::min(budget, static_cast<size_t>(c.window)) : static_cast<size_t>(c.window);
   d->kv.cap = (d->kv.win + 7) / 8 * 8;
   d->kv.fmt = fmt;
-  const size_t per_layer = static_cast<size_t>(c.d) * d->kv.cap;
+  const size_t per_layer = static_cast<size_t>(c.kvd) * d->kv.cap;
   if (fmt == CacheFormat::Fp32) {
     d->kv.kt.assign(c.layers * per_layer, 0.f);
     d->kv.v.assign(c.layers * per_layer, 0.f);
   } else {
-    d->kv.gs = fmt == CacheFormat::Int8PerHead ? static_cast<size_t>(c.hd) : static_cast<size_t>(c.d);
-    d->kv.ng = static_cast<size_t>(c.d) / d->kv.gs;
+    d->kv.gs = fmt == CacheFormat::Int8PerHead ? static_cast<size_t>(c.hd) : static_cast<size_t>(c.kvd);
+    d->kv.ng = static_cast<size_t>(c.kvd) / d->kv.gs;
     d->kv.kt8.assign(c.layers * per_layer, 0);
     d->kv.v8.assign(c.layers * per_layer, 0);
     d->kv.ks.assign(c.layers * d->kv.ng * d->kv.cap, 0.f);
@@ -217,9 +220,9 @@ void PagedCache::release() {
 bool Engine::page_bytes(CacheFormat fmt, size_t page_slots, size_t* bytes) const {
   if (!s_ || page_slots == 0 || page_slots % 8 || page_slots > 512) return false;
   const detail::Config& c = s_->m.cfg;
-  const size_t gs = fmt == CacheFormat::Fp32 ? 0 : (fmt == CacheFormat::Int8PerHead ? static_cast<size_t>(c.hd) : static_cast<size_t>(c.d));
-  const size_t ng = gs ? static_cast<size_t>(c.d) / gs : 0;
-  const size_t b = static_cast<size_t>(c.layers) * detail::layer_block_bytes(fmt, c.d, ng, page_slots);
+  const size_t gs = fmt == CacheFormat::Fp32 ? 0 : (fmt == CacheFormat::Int8PerHead ? static_cast<size_t>(c.hd) : static_cast<size_t>(c.kvd));
+  const size_t ng = gs ? static_cast<size_t>(c.kvd) / gs : 0;
+  const size_t b = static_cast<size_t>(c.layers) * detail::layer_block_bytes(fmt, c.kvd, ng, page_slots);
   if (b % 64) return false;
   if (bytes) *bytes = b;
   return true;
@@ -239,8 +242,8 @@ bool Engine::make_paged_cache(PagedCache& cache, const std::shared_ptr<PagePool>
   if (k.np > detail::kMaxPages) return false;
   k.fmt = fmt;
   if (fmt != CacheFormat::Fp32) {
-    k.gs = fmt == CacheFormat::Int8PerHead ? static_cast<size_t>(c.hd) : static_cast<size_t>(c.d);
-    k.ng = static_cast<size_t>(c.d) / k.gs;
+    k.gs = fmt == CacheFormat::Int8PerHead ? static_cast<size_t>(c.hd) : static_cast<size_t>(c.kvd);
+    k.ng = static_cast<size_t>(c.kvd) / k.gs;
   }
   k.layer_bytes = need / static_cast<size_t>(c.layers);
   k.pool = pool.get();
@@ -287,7 +290,7 @@ bool Engine::step(PagedCache& cache, const Token& tok, float* out) {
 
 bool Engine::forward_fake_quant(CacheFormat fmt, const Token* toks, size_t L, float* out) {
   if (!s_ || L == 0 || L > s_->max_len || !toks || !out || !tokens_ok(s_->m.cfg, toks, L)) return false;
-  const int gs = fmt == CacheFormat::Fp32 ? 0 : (fmt == CacheFormat::Int8PerHead ? s_->m.cfg.hd : s_->m.cfg.d);
+  const int gs = fmt == CacheFormat::Fp32 ? 0 : (fmt == CacheFormat::Int8PerHead ? s_->m.cfg.hd : s_->m.cfg.kvd);
   std::vector<double> o(L * s_->m.cfg.targets);
   detail::forward_ref(s_->m, toks, L, o.data(), gs);
   for (size_t i = 0; i < o.size(); ++i) out[i] = static_cast<float>(o[i]);

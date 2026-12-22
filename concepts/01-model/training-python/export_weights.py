@@ -6,15 +6,16 @@ import os
 import torch
 
 from nc_model import tokens as tk
-from nc_model.model import build
+from nc_model.model import build, kv_heads_of_state
 from nc_model.weights_io import GRU, TRANSFORMER, write_weights
 
 
-def export(kind, models_dir, out):
+def export(kind, models_dir, out, window=128):
     with open(os.path.join(models_dir, "meta.json")) as f:
         m = json.load(f)
-    model = build(kind)
-    model.load_state_dict(torch.load(os.path.join(models_dir, f"{kind}.pt"), map_location="cpu"))
+    state = torch.load(os.path.join(models_dir, f"{kind}.pt"), map_location="cpu")
+    model = build(kind, window=window, kv_heads=kv_heads_of_state(state) if kind == "transformer" else None)
+    model.load_state_dict(state)
     tensors = {k: v.detach().cpu().float().numpy() for k, v in model.state_dict().items()}
     meta = {
         "model_type": TRANSFORMER if kind == "transformer" else GRU,
@@ -35,7 +36,8 @@ if __name__ == "__main__":
     ap.add_argument("kind", choices=["transformer", "gru"])
     ap.add_argument("--models", default="/root/nc-models")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--window", type=int, default=128, help="attention window the model was trained with")
     a = ap.parse_args()
     out = a.out or os.path.join(a.models, f"{a.kind}.ncw")
-    export(a.kind, a.models, out)
+    export(a.kind, a.models, out, a.window)
     print("wrote", out, os.path.getsize(out), "bytes")

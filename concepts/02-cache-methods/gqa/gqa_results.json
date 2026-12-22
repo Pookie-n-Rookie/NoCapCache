@@ -1,0 +1,149 @@
+{
+ "chunks": 4000,
+ "rows": [
+  {
+   "kv_heads": 4,
+   "method": "pytorch fp32",
+   "r2_vol": 0.7245514397225197,
+   "r2_gap": 0.784709358999297,
+   "tool_line": "",
+   "params": 18722,
+   "diff_vol_lo": 0.0,
+   "diff_vol_hi": 0.0,
+   "diff_gap_lo": 0.0,
+   "diff_gap_hi": 0.0
+  },
+  {
+   "kv_heads": 4,
+   "method": "cache fp32",
+   "r2_vol": 0.724551439268313,
+   "r2_gap": 0.7847093586363458,
+   "tool_line": "fp32: 1024000 steps in 2.86 s (2.80 us per step), cache 65536 bytes per instrument",
+   "params": 18722,
+   "diff_vol_lo": -1.1821331941108681e-09,
+   "diff_vol_hi": 2.4665950948410383e-10,
+   "diff_gap_lo": -8.649107791081078e-10,
+   "diff_gap_hi": 8.004067963973665e-11
+  },
+  {
+   "kv_heads": 4,
+   "method": "cache int8head",
+   "r2_vol": 0.7245549219153754,
+   "r2_gap": 0.7847133703301881,
+   "tool_line": "int8head: 1024000 steps in 3.29 s (3.22 us per step), cache 24576 bytes per instrument",
+   "params": 18722,
+   "diff_vol_lo": -7.775628166478699e-06,
+   "diff_vol_hi": 1.5494085535994182e-05,
+   "diff_gap_lo": -4.700656614312071e-06,
+   "diff_gap_hi": 1.2229748401906826e-05
+  },
+  {
+   "kv_heads": 4,
+   "method": "cache int8token",
+   "r2_vol": 0.7245612799612239,
+   "r2_gap": 0.7847225197390966,
+   "tool_line": "int8token: 1024000 steps in 2.86 s (2.79 us per step), cache 18432 bytes per instrument",
+   "params": 18722,
+   "diff_vol_lo": -4.625687269982359e-06,
+   "diff_vol_hi": 2.628217586639058e-05,
+   "diff_gap_lo": 2.5374739755057443e-06,
+   "diff_gap_hi": 2.4704438150172085e-05
+  },
+  {
+   "kv_heads": 2,
+   "method": "pytorch fp32",
+   "r2_vol": 0.7223207081187151,
+   "r2_gap": 0.7864337441574438,
+   "tool_line": "",
+   "params": 16610,
+   "diff_vol_lo": -0.0038400140656303094,
+   "diff_vol_hi": -0.0006168246332698869,
+   "diff_gap_lo": 0.0008634342516646132,
+   "diff_gap_hi": 0.0025156159430446664
+  },
+  {
+   "kv_heads": 2,
+   "method": "cache fp32",
+   "r2_vol": 0.7223207086200855,
+   "r2_gap": 0.7864337441097834,
+   "tool_line": "fp32: 1024000 steps in 2.58 s (2.52 us per step), cache 32768 bytes per instrument",
+   "params": 16610,
+   "diff_vol_lo": -0.004025551643347722,
+   "diff_vol_hi": -0.00037385883379771644,
+   "diff_gap_lo": 0.0009101788842091174,
+   "diff_gap_hi": 0.0025177469037330033
+  },
+  {
+   "kv_heads": 2,
+   "method": "cache int8head",
+   "r2_vol": 0.722318276266058,
+   "r2_gap": 0.7864391743481276,
+   "tool_line": "int8head: 1024000 steps in 2.77 s (2.70 us per step), cache 12288 bytes per instrument",
+   "params": 16610,
+   "diff_vol_lo": -0.003953738966787512,
+   "diff_vol_hi": -0.00034742108263095,
+   "diff_gap_lo": 0.000924593357168424,
+   "diff_gap_hi": 0.0025268847992782725
+  },
+  {
+   "kv_heads": 2,
+   "method": "cache int8token",
+   "r2_vol": 0.7223265268418873,
+   "r2_gap": 0.7864304356425365,
+   "tool_line": "int8token: 1024000 steps in 2.75 s (2.68 us per step), cache 10240 bytes per instrument",
+   "params": 16610,
+   "diff_vol_lo": -0.00412527459407305,
+   "diff_vol_hi": -0.00039932770119970637,
+   "diff_gap_lo": 0.0008813059964755871,
+   "diff_gap_hi": 0.0025259609316892386
+  },
+  {
+   "kv_heads": 1,
+   "method": "pytorch fp32",
+   "r2_vol": 0.7231694373590025,
+   "r2_gap": 0.7853671869637795,
+   "tool_line": "",
+   "params": 15554,
+   "diff_vol_lo": -0.002984768952962372,
+   "diff_vol_hi": 0.00022076171783625936,
+   "diff_gap_lo": -3.326246415549516e-05,
+   "diff_gap_hi": 0.001360519220772613
+  },
+  {
+   "kv_heads": 1,
+   "method": "cache fp32",
+   "r2_vol": 0.7231694376372808,
+   "r2_gap": 0.7853671872044874,
+   "tool_line": "fp32: 1024000 steps in 2.55 s (2.49 us per step), cache 16384 bytes per instrument",
+   "params": 15554,
+   "diff_vol_lo": -0.0031487889759856196,
+   "diff_vol_hi": 0.0002016077239398366,
+   "diff_gap_lo": 6.037838337464023e-05,
+   "diff_gap_hi": 0.0014189958491671122
+  },
+  {
+   "kv_heads": 1,
+   "method": "cache int8head",
+   "r2_vol": 0.7231800952577638,
+   "r2_gap": 0.7853616430736456,
+   "tool_line": "int8head: 1024000 steps in 2.77 s (2.71 us per step), cache 6144 bytes per instrument",
+   "params": 15554,
+   "diff_vol_lo": -0.0029048861879296894,
+   "diff_vol_hi": 0.00039018861546370146,
+   "diff_gap_lo": -5.104660931909143e-05,
+   "diff_gap_hi": 0.0013698062432992927
+  },
+  {
+   "kv_heads": 1,
+   "method": "cache int8token",
+   "r2_vol": 0.7231800952577638,
+   "r2_gap": 0.7853616430736456,
+   "tool_line": "int8token: 1024000 steps in 2.86 s (2.79 us per step), cache 6144 bytes per instrument",
+   "params": 15554,
+   "diff_vol_lo": -0.0028644035457343507,
+   "diff_vol_hi": 0.00017826498812600482,
+   "diff_gap_lo": 3.2076196769198485e-05,
+   "diff_gap_hi": 0.001304597442229937
+  }
+ ]
+}

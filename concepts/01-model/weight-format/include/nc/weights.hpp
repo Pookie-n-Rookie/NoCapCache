@@ -40,6 +40,11 @@ uint64_t fnv1a64(const void* data, size_t n);
 bool load_weights(const std::string& path, Weights& out, std::string* err);
 bool write_weights(const std::string& path, const Weights& w, std::string* err);
 
+// Number of key/value heads of a transformer: read from the shape of blocks.0.qkv.weight, which has d + 2 * kv_heads * head_size
+// rows (kv_heads == n_heads is the ordinary model, 3 * d rows; fewer is grouped-query attention, each key/value head shared
+// by n_heads / kv_heads query heads). 0 if that tensor is missing or its shape fits no valid head count.
+uint32_t kv_heads(const Weights& w);
+
 // Checks that the tensors the engine needs exist with exactly the right shapes for the config.
 bool check_shapes(const Weights& w, std::string* err);
 

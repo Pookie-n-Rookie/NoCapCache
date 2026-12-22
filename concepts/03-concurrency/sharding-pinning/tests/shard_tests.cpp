@@ -498,7 +498,7 @@ NC_TEST(without_conflation_nothing_is_dropped_and_everything_is_logged) {
 }
 
 NC_TEST(an_idle_conflating_server_processes_every_trade) {
-  // Trades arrive one at a time with the worker keeping up (we wait for each answer): conflation must drop nothing.
+  // Trades arrive one at a time with the worker keeping up (we wait until each is handled): conflation must drop nothing.
   const Weights w = make_model(Cfg{}, 33);
   ServerConfig cfg;
   cfg.workers = 1;
@@ -512,7 +512,10 @@ NC_TEST(an_idle_conflating_server_processes_every_trade) {
     const TradeEvent ev{stream[i].inst, stream[i].tok, static_cast<uint32_t>(i), 1};
     while (!srv.submit(ev)) {
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));  // far longer than one step
+    // wait until the worker has dealt with it, so the next trade never finds another one waiting (bounded, never hangs)
+    const uint64_t t0 = Clock::global().now_ns();
+    while (srv.handled(0) < i + 1 && Clock::global().now_ns() - t0 < 5000000000ull) std::this_thread::yield();
+    NC_CHECK_EQ(srv.handled(0), static_cast<uint64_t>(i + 1));
   }
   srv.finish();
   NC_CHECK_EQ(srv.stats(0).dropped, uint64_t{0});

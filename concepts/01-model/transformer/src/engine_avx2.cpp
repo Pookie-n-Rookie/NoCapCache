@@ -4,8 +4,10 @@
 //  * Weight matrices are stored transposed ([in][out]). A matrix-vector product then broadcasts one input value
 //    and does a fused multiply-add across 8 outputs at a time, with the accumulators kept in registers. No
 //    horizontal sums are needed.
-//  * Keys are stored transposed per head ([head, dim][position]) so the scores for 8 positions come from one
+//  * Keys are stored transposed per key head ([head, dim][position]) so the scores for 8 positions come from one
 //    broadcast query value and 8 consecutive key values.
+//  * Grouped-query attention: with kvh < heads, query head h reads key/value head h / (heads / kvh). The cached keys and
+//    values are kvd = kvh * hd wide instead of d. With kvh == heads every index below reduces to the ordinary model.
 #include <immintrin.h>
 
 #include <cmath>
@@ -128,6 +130,7 @@ struct KvView {
   const int8_t* const* v8p = nullptr;
   const float* const* vsp = nullptr;  // per page [pslots][ng]
   size_t gs = 0, ng = 0;
+  size_t kvd = 0;  // width of one cached key or value vector (all key/value heads)
 };
 
 // Attention for one position i and one head: writes hd values to `o`. The order of every floating-point
@@ -135,11 +138,12 @@ struct KvView {
 template <bool Q8>
 void attend(const Model& m, float* sb, const KvView& kv, size_t i, int head, float* o) {
   const Config& c = m.cfg;
-  const int d = c.d, hd = c.hd;
+  const int hd = c.hd;
   const size_t jlo = i + 1 > kv.window ? i + 1 - kv.window : 0;
   const size_t c0 = jlo & ~static_cast<size_t>(7);
   const float* q = kv.q + head * hd;
-  const size_t grp = Q8 ? static_cast<size_t>(head) * hd / kv.gs : 0;  // which scale group this head belongs to
+  const int kvhead = head / (c.heads / c.kvh);  // the key/value head this query head reads
+  const size_t grp = Q8 ? static_cast<size_t>(kvhead) * hd / kv.gs : 0;  // which scale group that key/value head belongs to
   const __m256 scale = _mm256_set1_ps(1.0f / std::sqrt(static_cast<float>(hd)));
   const __m256 slope = _mm256_set1_ps(m.slopes[head]);
   const __m256 iota = _mm256_setr_ps(0, 1, 2, 3, 4, 5, 6, 7);
@@ -153,14 +157,14 @@ void attend(const Model& m, float* sb, const KvView& kv, size_t i, int head, flo
     if constexpr (Q8) {
       const int8_t* kb = kv.k8p[pg] + off;
       for (int e = 0; e < hd; ++e) {
-        const __m128i b8 = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(&kb[static_cast<size_t>(head * hd + e) * kv.kstride]));
+        const __m128i b8 = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(&kb[static_cast<size_t>(kvhead * hd + e) * kv.kstride]));
         acc = _mm256_fmadd_ps(_mm256_set1_ps(q[e]), _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(b8)), acc);
       }
       acc = _mm256_mul_ps(acc, _mm256_loadu_ps(&kv.ksp[pg][grp * kv.kstride + off]));
     } else {
       const float* kb = kv.kp[pg] + off;
       for (int e = 0; e < hd; ++e)
-        acc = _mm256_fmadd_ps(_mm256_set1_ps(q[e]), _mm256_loadu_ps(&kb[static_cast<size_t>(head * hd + e) * kv.kstride]), acc);
+        acc = _mm256_fmadd_ps(_mm256_set1_ps(q[e]), _mm256_loadu_ps(&kb[static_cast<size_t>(kvhead * hd + e) * kv.kstride]), acc);
     }
     const __m256 dist = _mm256_sub_ps(_mm256_set1_ps(static_cast<float>(i - cc)), iota);
     const __m256 sc = _mm256_fnmadd_ps(slope, dist, _mm256_mul_ps(acc, scale));
@@ -194,12 +198,12 @@ void attend(const Model& m, float* sb, const KvView& kv, size_t i, int head, flo
   for (size_t j = jlo; j <= i; ++j) {
     if constexpr (Q8) {
       const __m256 p = _mm256_set1_ps(sb[j - c0] * kv.vsp[vpg][voff * kv.ng + grp]);
-      const int8_t* vr = &kv.v8p[vpg][voff * d + head * hd];
+      const int8_t* vr = &kv.v8p[vpg][voff * kv.kvd + kvhead * hd];
       for (int k = 0; k < nv; ++k)
         acc[k] = _mm256_fmadd_ps(p, _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(vr + 8 * k)))), acc[k]);
     } else {
       const __m256 p = _mm256_set1_ps(sb[j - c0]);
-      const float* vr = &kv.vp[vpg][voff * d + head * hd];
+      const float* vr = &kv.vp[vpg][voff * kv.kvd + kvhead * hd];
       for (int k = 0; k < nv; ++k) acc[k] = _mm256_fmadd_ps(p, _mm256_loadu_ps(vr + 8 * k), acc[k]);
     }
     if (++voff == kv.pslots) {
@@ -299,10 +303,10 @@ void forward_avx2(const Model& m, Scratch& s, const Token* t, size_t L, size_t f
     // 1. queries, keys and values for every position (keys go into the transposed store)
     for (size_t i = 0; i < L; ++i) {
       layer_norm(x + i * d, p.ln1_g.data(), p.ln1_b.data(), d, h);
-      linear(h, p.wqkv.data(), p.bqkv.data(), qkv, d, 3 * d);
+      linear(h, p.wqkv.data(), p.bqkv.data(), qkv, d, d + 2 * c.kvd);
       std::memcpy(&s.q[i * d], qkv, sizeof(float) * d);
-      std::memcpy(&s.v[i * d], qkv + 2 * d, sizeof(float) * d);
-      for (int e = 0; e < d; ++e) s.kt[static_cast<size_t>(e) * s.lpad + i] = qkv[d + e];
+      std::memcpy(&s.v[i * c.kvd], qkv + d + c.kvd, sizeof(float) * c.kvd);
+      for (int e = 0; e < c.kvd; ++e) s.kt[static_cast<size_t>(e) * s.lpad + i] = qkv[d + e];
     }
     // 2. attention, projection and feed-forward. The last layer only needs the positions that will be read out.
     const size_t from = (l == c.layers - 1) ? first_out : 0;
@@ -310,7 +314,7 @@ void forward_avx2(const Model& m, Scratch& s, const Token* t, size_t L, size_t f
       const float* kpg[1] = {s.kt.data()};
       const float* vpg[1] = {s.v.data()};
       KvView kv{&s.q[i * d], SIZE_MAX, SIZE_MAX, 1, s.lpad, static_cast<size_t>(c.window)};
-      kv.kp = kpg, kv.vp = vpg;
+      kv.kp = kpg, kv.vp = vpg, kv.kvd = static_cast<size_t>(c.kvd);
       for (int hh = 0; hh < c.heads; ++hh) attend<false>(m, s.sbuf.data(), kv, i, hh, s.att.data() + hh * c.hd);
       block_tail(m, p, s, x + i * d);
     }
@@ -318,8 +322,8 @@ void forward_avx2(const Model& m, Scratch& s, const Token* t, size_t L, size_t f
   for (size_t i = first_out; i < L; ++i) head_out(m, s, x + i * d, out + (i - first_out) * c.targets);
 }
 
-void KvData::refs(int l, int d, LayerRefs& r) {
-  const size_t pl = static_cast<size_t>(d) * cap;
+void KvData::refs(int l, int kvd, LayerRefs& r) {
+  const size_t pl = static_cast<size_t>(kvd) * cap;
   if (fmt == CacheFormat::Fp32) {
     r.k[0] = kt.data() + l * pl, r.v[0] = v.data() + l * pl;
   } else {
@@ -328,7 +332,7 @@ void KvData::refs(int l, int d, LayerRefs& r) {
   }
 }
 
-void PagedData::refs(int l, int d, LayerRefs& r) {
+void PagedData::refs(int l, int kvd, LayerRefs& r) {
   for (size_t p = 0; p < np; ++p) {
     if (table[p] == PagePool::kNone) {
       r.k[p] = r.v[p] = r.ks[p] = r.vs[p] = nullptr;
@@ -338,18 +342,18 @@ void PagedData::refs(int l, int d, LayerRefs& r) {
     uint8_t* base = pool->data(table[p]) + static_cast<size_t>(l) * layer_bytes;
     if (fmt == CacheFormat::Fp32) {
       r.k[p] = reinterpret_cast<float*>(base);
-      r.v[p] = r.k[p] + static_cast<size_t>(d) * P;
+      r.v[p] = r.k[p] + static_cast<size_t>(kvd) * P;
     } else {
       r.ks[p] = reinterpret_cast<float*>(base);
       r.vs[p] = r.ks[p] + ng * P;
       r.k8[p] = reinterpret_cast<int8_t*>(r.vs[p] + P * ng);
-      r.v8[p] = r.k8[p] + static_cast<size_t>(d) * P;
+      r.v8[p] = r.k8[p] + static_cast<size_t>(kvd) * P;
     }
   }
 }
 
-size_t layer_block_bytes(CacheFormat fmt, int d, size_t ng, size_t P) {
-  const size_t dp = static_cast<size_t>(d) * P;
+size_t layer_block_bytes(CacheFormat fmt, int kvd, size_t ng, size_t P) {
+  const size_t dp = static_cast<size_t>(kvd) * P;
   if (fmt == CacheFormat::Fp32) return 2 * dp * sizeof(float);
   return 2 * ng * P * sizeof(float) + 2 * dp;
 }
@@ -374,12 +378,13 @@ void step_core(const Model& m, Scratch& s, Store& st, const Token& tok, float* o
   for (int l = 0; l < c.layers; ++l) {
     const LayerF& p = m.lf[l];
     layer_norm(x, p.ln1_g.data(), p.ln1_b.data(), d, h);
-    linear(h, p.wqkv.data(), p.bqkv.data(), qkv, d, 3 * d);
-    st.refs(l, d, r);
+    linear(h, p.wqkv.data(), p.bqkv.data(), qkv, d, d + 2 * c.kvd);
+    st.refs(l, c.kvd, r);
     KvView kv{qkv, st.cap, st.pslots(), st.npages(), stride, st.win};
+    kv.kvd = static_cast<size_t>(c.kvd);
     if (!q8) {
-      std::memcpy(&r.v[pg][off * d], qkv + 2 * d, sizeof(float) * d);
-      for (int e = 0; e < d; ++e) r.k[pg][static_cast<size_t>(e) * stride + off] = qkv[d + e];
+      std::memcpy(&r.v[pg][off * c.kvd], qkv + d + c.kvd, sizeof(float) * c.kvd);
+      for (int e = 0; e < c.kvd; ++e) r.k[pg][static_cast<size_t>(e) * stride + off] = qkv[d + e];
       kv.kp = r.k, kv.vp = r.v;
       for (int hh = 0; hh < c.heads; ++hh) attend<false>(m, s.sbuf.data(), kv, i, hh, s.att.data() + hh * c.hd);
     } else {
@@ -387,7 +392,7 @@ void step_core(const Model& m, Scratch& s, Store& st, const Token& tok, float* o
       for (size_t g = 0; g < st.ng; ++g) {
         quantize_group_avx2(qkv + d + g * st.gs, static_cast<int>(st.gs), qk, &r.ks[pg][g * stride + off]);
         for (size_t e = 0; e < st.gs; ++e) r.k8[pg][(g * st.gs + e) * stride + off] = qk[e];
-        quantize_group_avx2(qkv + 2 * d + g * st.gs, static_cast<int>(st.gs), &r.v8[pg][off * d + g * st.gs], &r.vs[pg][off * st.ng + g]);
+        quantize_group_avx2(qkv + d + c.kvd + g * st.gs, static_cast<int>(st.gs), &r.v8[pg][off * c.kvd + g * st.gs], &r.vs[pg][off * st.ng + g]);
       }
       kv.k8p = r.k8, kv.ksp = r.ks, kv.v8p = r.v8, kv.vsp = r.vs, kv.gs = st.gs, kv.ng = st.ng;
       for (int hh = 0; hh < c.heads; ++hh) attend<true>(m, s.sbuf.data(), kv, i, hh, s.att.data() + hh * c.hd);

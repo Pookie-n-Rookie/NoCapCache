@@ -141,6 +141,8 @@ class BasicShardServer {
   size_t workers() const { return cfg_.workers; }
   const WorkerStats& stats(size_t worker) const { return stats_[worker]; }
   size_t queue_depth(size_t worker) const { return shards_[worker]->q.size_approx(); }
+  // Trades the worker has dealt with so far (processed or dropped); safe to read while the server runs.
+  uint64_t handled(size_t worker) const { return shards_[worker]->handled.load(std::memory_order_acquire); }
   // The latest model output for an instrument (valid after finish()). False if it never got a trade.
   bool last_output(uint32_t instrument, float out[2]) const {
     const Shard& s = *shards_[owner_[instrument]];
@@ -158,6 +160,7 @@ class BasicShardServer {
     SpscQueue<TradeEvent, L> q;
     alignas(64) std::atomic<bool> done{false};
     std::atomic<int> state{0};  // 0 starting, 1 ready, 2 failed
+    alignas(64) std::atomic<uint64_t> handled{0};
     std::string error;
     std::thread thread;
     size_t n_local = 0;
@@ -191,6 +194,8 @@ class BasicShardServer {
     TradeEvent ev;
     float o[2];
     if (cfg_.record_capacity) st.log.reserve(cfg_.record_capacity);
+    uint64_t handled = 0;
+    auto note = [&] { s.handled.store(++handled, std::memory_order_release); };
     auto process = [&](const TradeEvent& e) {
       const uint32_t i = slot_[e.instrument];
       const uint64_t t0 = cfg_.measure ? clk.now_ns() : 0;
@@ -231,6 +236,7 @@ class BasicShardServer {
         for (size_t j = 0; j < n; ++j) {
           if (keep[j]) process(batch[j]);
           else ++st.dropped;
+          note();
         }
       }
     } else {
@@ -241,6 +247,7 @@ class BasicShardServer {
         const bool finished = s.done.load(std::memory_order_acquire);
         if (s.q.try_pop(ev)) {
           process(ev);
+          note();
         } else if (finished) {
           break;
         } else {

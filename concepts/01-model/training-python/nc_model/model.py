@@ -23,11 +23,17 @@ class Embed(nn.Module):
 
 
 class Block(nn.Module):
-    def __init__(self, d, heads, ff):
+    """Pre-LN block. kv_heads < heads shares each key/value head among heads // kv_heads query heads (grouped-query
+    attention); kv_heads == heads is the ordinary model and has exactly the original weights."""
+
+    def __init__(self, d, heads, ff, kv_heads=None):
         super().__init__()
-        self.h = heads
+        kv_heads = kv_heads or heads
+        if heads % kv_heads:
+            raise ValueError("heads must be a multiple of kv_heads")
+        self.h, self.kvh = heads, kv_heads
         self.ln1 = nn.LayerNorm(d)
-        self.qkv = nn.Linear(d, 3 * d)
+        self.qkv = nn.Linear(d, d + 2 * kv_heads * (d // heads))
         self.proj = nn.Linear(d, d)
         self.ln2 = nn.LayerNorm(d)
         self.fc1 = nn.Linear(d, ff)
@@ -35,8 +41,12 @@ class Block(nn.Module):
 
     def forward(self, x, bias):
         B, L, D = x.shape
-        q, k, v = self.qkv(self.ln1(x)).chunk(3, dim=-1)
-        q, k, v = (t.reshape(B, L, self.h, D // self.h).transpose(1, 2) for t in (q, k, v))
+        hd = D // self.h
+        q, k, v = self.qkv(self.ln1(x)).split([D, self.kvh * hd, self.kvh * hd], dim=-1)
+        q = q.reshape(B, L, self.h, hd).transpose(1, 2)
+        k, v = (t.reshape(B, L, self.kvh, hd).transpose(1, 2) for t in (k, v))
+        if self.kvh != self.h:  # query head h reads key/value head h // (heads / kv_heads)
+            k, v = k.repeat_interleave(self.h // self.kvh, dim=1), v.repeat_interleave(self.h // self.kvh, dim=1)
         a = F.scaled_dot_product_attention(q, k, v, attn_mask=bias)
         x = x + self.proj(a.transpose(1, 2).reshape(B, L, D))
         return x + self.fc2(F.gelu(self.fc1(self.ln2(x)), approximate="tanh"))
@@ -47,11 +57,12 @@ def alibi_slopes(heads):
 
 
 class TinyTransformer(nn.Module):
-    def __init__(self, d=32, layers=2, heads=4, ff=64, window=WINDOW, n_targets=2):
+    def __init__(self, d=32, layers=2, heads=4, ff=64, window=WINDOW, n_targets=2, kv_heads=None):
         super().__init__()
         self.d, self.layers, self.heads, self.ff, self.window = d, layers, heads, ff, window
+        self.kv_heads = kv_heads or heads
         self.embed = Embed(d)
-        self.blocks = nn.ModuleList(Block(d, heads, ff) for _ in range(layers))
+        self.blocks = nn.ModuleList(Block(d, heads, ff, self.kv_heads) for _ in range(layers))
         self.ln_f = nn.LayerNorm(d)
         self.head = nn.Linear(d, n_targets)
         self.register_buffer("slopes", torch.tensor(alibi_slopes(heads)), persistent=False)
@@ -89,9 +100,14 @@ def count_params(m):
     return sum(p.numel() for p in m.parameters())
 
 
-def build(kind, window=WINDOW):
+def kv_heads_of_state(state, d=32, heads=4):
+    """Key/value heads of a saved transformer, read from the shape of its first qkv matrix (rows = d + 2 * kv_heads * head size)."""
+    return (state["blocks.0.qkv.weight"].shape[0] - d) // 2 // (d // heads)
+
+
+def build(kind, window=WINDOW, kv_heads=None):
     if kind == "transformer":
-        return TinyTransformer(window=window)
+        return TinyTransformer(window=window, kv_heads=kv_heads)
     if kind == "gru":
         return GRUModel()
     raise ValueError(kind)

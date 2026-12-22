@@ -8,6 +8,8 @@ namespace nc::detail {
 
 struct Config {
   int d = 0, layers = 0, heads = 0, ff = 0, window = 0, hd = 0, targets = 0;
+  int kvh = 0, kvd = 0;  // key/value heads and their total width (kvh * hd). kvh == heads is the ordinary model; fewer shares
+                         // each key/value head among heads / kvh query heads, and the cache is kvd / d times the size.
   int vocab[4] = {0, 0, 0, 0};
 };
 
@@ -32,14 +34,15 @@ struct Model {
 
 struct Scratch {
   size_t lpad = 0;
-  std::vector<float> x, q, kt, v;      // x,q,v: [L][d]; kt: [d][lpad] (head h, dim e at row h*hd+e)
+  std::vector<float> x, q, kt, v;      // x,q: [L][d]; v: [L][kvd]; kt: [kvd][lpad] (key head g, dim e at row g*hd+e)
   std::vector<float> att, hbuf, fbuf, sbuf, tmp;
 };
 
 constexpr size_t kMaxPages = 64;  // most pages one instrument's window may be split into
 
 // Where one layer's keys and values live, as a list of pages (a flat cache is a single page).
-// Keys: [d][stride] within a page. Values: [slot][d]. Int8 adds scales: keys [ng][stride], values [slot][ng].
+// Keys: [kvd][stride] within a page. Values: [slot][kvd]. Int8 adds scales: keys [ng][stride], values [slot][ng].
+// (kvd is the key/value width: d for the ordinary model, less with grouped-query attention.)
 struct LayerRefs {
   float* k[kMaxPages];
   float* v[kMaxPages];
@@ -49,27 +52,27 @@ struct LayerRefs {
   float* vs[kMaxPages];
 };
 
-// Cached keys and values for one instrument. Layer l's keys are kt[l*d*cap ...] stored [d][cap] and its values
-// v[l*cap*d ...] stored [slot][d]; position p lives in slot p % cap.
+// Cached keys and values for one instrument. Layer l's keys are kt[l*kvd*cap ...] stored [kvd][cap] and its values
+// v[l*cap*kvd ...] stored [slot][kvd]; position p lives in slot p % cap.
 struct KvData {
   size_t n = 0;    // tokens seen so far
   size_t cap = 0;  // slots per layer, a multiple of 8, at least the attention window
   size_t win = 0;  // trades each new trade attends to: the model window, or a smaller cache budget
   CacheFormat fmt = CacheFormat::Fp32;
-  size_t gs = 0, ng = 0;  // int8: values sharing one scale, and number of such groups per vector (d / gs)
+  size_t gs = 0, ng = 0;  // int8: values sharing one scale, and number of such groups per vector (kvd / gs)
   std::vector<float> kt, v;           // Fp32
-  std::vector<int8_t> kt8, v8;        // Int8: keys [layer][d][cap], values [layer][cap][d]
+  std::vector<int8_t> kt8, v8;        // Int8: keys [layer][kvd][cap], values [layer][cap][kvd]
   std::vector<float> ks, vs;          // Int8 scales: keys [layer][ng][cap], values [layer][cap][ng]
 
   // What the step code needs to know about any cache layout (see PagedData for the other one).
   size_t pslots() const { return cap; }   // slots per page: the whole ring is one page
   size_t npages() const { return 1; }
-  void refs(int layer, int d, LayerRefs& r);
+  void refs(int layer, int kvd, LayerRefs& r);
 };
 
 // The same thing split into pages from a PagePool. Page p of layer l starts at pool.data(table[p]) + l * layer_bytes.
-// Inside a layer block: fp32 = keys [d][P], values [P][d]; int8 = key scales [ng][P], value scales [P][ng],
-// keys [d][P] int8, values [P][d] int8.
+// Inside a layer block: fp32 = keys [kvd][P], values [P][kvd]; int8 = key scales [ng][P], value scales [P][ng],
+// keys [kvd][P] int8, values [P][kvd] int8.
 struct PagedData {
   size_t n = 0;       // tokens seen
   size_t cap = 0;     // slots in the ring: window rounded up to a multiple of the page size
@@ -87,11 +90,11 @@ struct PagedData {
 
   size_t pslots() const { return P; }
   size_t npages() const { return np; }
-  void refs(int layer, int d, LayerRefs& r);
+  void refs(int layer, int kvd, LayerRefs& r);
 };
 
-// Bytes of one layer's block inside a page.
-size_t layer_block_bytes(CacheFormat fmt, int d, size_t ng, size_t P);
+// Bytes of one layer's block inside a page (kvd: key/value width).
+size_t layer_block_bytes(CacheFormat fmt, int kvd, size_t ng, size_t P);
 
 // Symmetric int8 quantisation of n floats (n a multiple of 8): scale = max|x| / 127, q = round-to-nearest-even(x / scale).
 // An all-zero input gives scale 0 and zeros.
