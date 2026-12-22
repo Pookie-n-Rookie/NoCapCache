@@ -44,7 +44,9 @@ Not applicable (PyTorch uses 6 CPU threads).
 
 ## How it is tested (oracle, differential checks, mutation checks)
 
-28 Python tests, including: tokens against a slow loop oracle, targets against a loop oracle, a no-future-leak test, alignment of token and target, reader error cases, checks against real data (first USDCUSDT record equals the CSV row), and the model tests. A few mutations of the tokenizer were not run; the C++ weight loader was mutation-checked (see weight-format).
+36 Python tests, including: tokens against a slow loop oracle, targets against a loop oracle, a no-future-leak test, alignment of token and target, the exact quantile values of the bucket edges, reader error cases (each header field checked on its own, short reads), the day split (train before validation before test, no overlap), the sampler reaching the last valid start, R-squared and correlation on known values, checks against real data (first USDCUSDT record equals the CSV row), and the model tests.
+
+Mutation check on the Python data code: 37 deliberate bugs in tokenizer, targets, sampler, day split, reader and metrics; 36 are caught. The survivor makes the baseline start one token early; the result is still NaN there, because the index wraps to a negative number and `log1p` of a value below -1 is NaN, so it is equivalent. The first round of this check exposed untested code (bucket quantiles, header fields checked one at a time, short reads, the day split), and tests were added for each before the numbers above.
 
 ## Expected result and what would count as a surprise
 
