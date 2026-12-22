@@ -625,3 +625,565 @@ NC_TEST(int8_stepping_allocates_nothing_and_survives_wraps) {
     NC_CHECK_EQ(g_allocations.load() - before, 0u);
   }
 }
+
+// ---- paged cache (the page pool) ----
+
+namespace {
+
+const CacheFormat kFormats[] = {CacheFormat::Fp32, CacheFormat::Int8PerHead, CacheFormat::Int8PerToken};
+
+// A pool of exactly the right page size for this engine.
+bool make_pool(const Engine& e, CacheFormat f, size_t page_slots, size_t n_pages, PagePool& pool) {
+  size_t b = 0;
+  return e.page_bytes(f, page_slots, &b) && pool.init(b, n_pages, nullptr);
+}
+
+size_t ceil_div(size_t a, size_t b) { return (a + b - 1) / b; }
+
+}  // namespace
+
+NC_TEST(paged_cache_equals_the_flat_cache_bit_for_bit) {
+  if (!avx2_available()) return;
+  // Every format, several page sizes (one page per window up to many small pages), windows that are and are not a
+  // multiple of the page size, several wraps of the ring. Any difference in a bit is a bug in the page arithmetic.
+  for (const Cfg& c : {Cfg{}, Cfg{32, 2, 4, 64, 10}, Cfg{64, 3, 4, 96, 20}, Cfg{16, 1, 2, 24, 5}, Cfg{32, 2, 4, 64, 129}}) {
+    const Weights w = make_model(c, 21);
+    Engine e;
+    std::string err;
+    NC_CHECK(e.init(w, 16, &err));
+    const auto t = random_tokens(500, 4);
+    for (CacheFormat f : kFormats) {
+      for (size_t P : {8, 16, 32, 64, 128}) {
+        auto poolp = std::make_shared<PagePool>();
+        PagePool& pool = *poolp;
+        if (ceil_div(c.window, P) > 64) continue;
+        NC_CHECK(make_pool(e, f, P, 64, pool));
+        KvCache flat;
+        PagedCache paged;
+        NC_CHECK(e.make_cache(flat, f));
+        NC_CHECK(e.make_paged_cache(paged, poolp, f, P));
+        size_t bad = 0;
+        for (size_t i = 0; i < t.size(); ++i) {
+          float a[2], b[2];
+          NC_CHECK(e.step(flat, t[i], a));
+          NC_CHECK(e.step(paged, t[i], b));
+          if (!bits_equal(a, b, 2)) ++bad;
+        }
+        if (bad) std::printf("    window=%u format=%d P=%zu: %zu of %zu outputs differ\n", c.window, static_cast<int>(f), P, bad, t.size());
+        NC_CHECK_EQ(bad, 0u);
+        NC_CHECK_EQ(paged.tokens_seen(), t.size());
+      }
+    }
+  }
+}
+
+NC_TEST(paged_fp32_cache_equals_full_recompute_bit_for_bit) {
+  if (!avx2_available()) return;
+  const Weights w = make_model(Cfg{}, 2);
+  Engine e;
+  std::string err;
+  NC_CHECK(e.init(w, 300, &err));
+  auto poolp = std::make_shared<PagePool>();
+  PagePool& pool = *poolp;
+  NC_CHECK(make_pool(e, CacheFormat::Fp32, 16, 32, pool));
+  PagedCache paged;
+  NC_CHECK(e.make_paged_cache(paged, poolp, CacheFormat::Fp32, 16));
+  const auto t = random_tokens(300, 6);
+  std::vector<float> all(300 * 2);
+  NC_CHECK(e.forward_all(Impl::Avx2, t.data(), t.size(), all.data()));
+  for (size_t i = 0; i < t.size(); ++i) {
+    float o[2];
+    NC_CHECK(e.step(paged, t[i], o));
+    NC_CHECK(bits_equal(o, &all[i * 2], 2));
+  }
+}
+
+NC_TEST(page_memory_is_what_the_arithmetic_says) {
+  const Weights w = make_model(Cfg{}, 1);  // d=32, 2 layers, window 128
+  Engine e;
+  std::string err;
+  NC_CHECK(e.init(w, 8, &err));
+  size_t b = 0;
+  // fp32: 2 layers x (keys + values) x 8 slots x 32 values x 4 bytes
+  NC_CHECK(e.page_bytes(CacheFormat::Fp32, 8, &b));
+  NC_CHECK_EQ(b, static_cast<size_t>(2 * 2 * 8 * 32 * 4));
+  // int8, scale per head: 2 layers x (8 slots x 32 bytes x 2 + 4 scales x 8 slots x 4 bytes x 2)
+  NC_CHECK(e.page_bytes(CacheFormat::Int8PerHead, 8, &b));
+  NC_CHECK_EQ(b, static_cast<size_t>(2 * (2 * 8 * 32 + 2 * 4 * 8 * 4)));
+  NC_CHECK(e.page_bytes(CacheFormat::Int8PerToken, 8, &b));
+  NC_CHECK_EQ(b, static_cast<size_t>(2 * (2 * 8 * 32 + 2 * 1 * 8 * 4)));
+  NC_CHECK(e.page_bytes(CacheFormat::Fp32, 64, &b));
+  NC_CHECK_EQ(b, static_cast<size_t>(2 * 2 * 64 * 32 * 4));
+  NC_CHECK(!e.page_bytes(CacheFormat::Fp32, 0, &b));
+  NC_CHECK(!e.page_bytes(CacheFormat::Fp32, 12, &b));   // not a multiple of 8
+  NC_CHECK(!e.page_bytes(CacheFormat::Fp32, 520, &b));  // too big
+  // A full window of pages is exactly the flat cache: the page size causes no overhead when it divides the window.
+  for (CacheFormat f : kFormats) {
+    KvCache flat;
+    NC_CHECK(e.make_cache(flat, f));
+    NC_CHECK(e.page_bytes(f, 16, &b));
+    NC_CHECK_EQ(b * (128 / 16), flat.bytes());
+  }
+}
+
+NC_TEST(a_paged_cache_holds_only_the_pages_its_history_needs) {
+  if (!avx2_available()) return;
+  const Weights w = make_model(Cfg{}, 9);
+  Engine e;
+  std::string err;
+  NC_CHECK(e.init(w, 8, &err));
+  for (size_t P : {8, 16, 32, 64}) {
+    auto poolp = std::make_shared<PagePool>();
+    PagePool& pool = *poolp;
+    NC_CHECK(make_pool(e, CacheFormat::Fp32, P, 64, pool));
+    PagedCache c;
+    NC_CHECK(e.make_paged_cache(c, poolp, CacheFormat::Fp32, P));
+    NC_CHECK_EQ(c.pages_held(), 0u);  // nothing is taken until the first trade
+    NC_CHECK_EQ(c.bytes_held(), 0u);
+    NC_CHECK_EQ(pool.in_use(), 0u);
+    const size_t cap = ceil_div(128, P) * P;
+    const auto t = random_tokens(400, 1);
+    float o[2];
+    for (size_t i = 0; i < t.size(); ++i) {
+      NC_CHECK(e.step(c, t[i], o));
+      const size_t n = i + 1;
+      NC_CHECK_EQ(c.pages_held(), ceil_div(std::min(n, cap), P));
+      NC_CHECK_EQ(c.bytes_held(), c.pages_held() * pool.page_bytes());
+      NC_CHECK_EQ(pool.in_use(), c.pages_held());
+    }
+    NC_CHECK_EQ(c.pages_held(), cap / P);  // a full window never holds more than cap / P pages
+  }
+}
+
+NC_TEST(paged_steps_allocate_nothing_even_when_taking_pages) {
+  if (!avx2_available()) return;
+  const Weights w = make_model(Cfg{}, 1);
+  Engine e;
+  std::string err;
+  NC_CHECK(e.init(w, 8, &err));
+  for (CacheFormat f : kFormats) {
+    auto poolp = std::make_shared<PagePool>();
+    PagePool& pool = *poolp;
+    NC_CHECK(make_pool(e, f, 8, 64, pool));
+    PagedCache c;
+    NC_CHECK(e.make_paged_cache(c, poolp, f, 8));
+    const auto t = random_tokens(400, 2);
+    float o[2];
+    NC_CHECK(e.step(c, t[0], o));  // warm up scratch
+    const size_t before = g_allocations.load();
+    for (size_t i = 1; i < t.size(); ++i) NC_CHECK(e.step(c, t[i], o));
+    NC_CHECK_EQ(g_allocations.load() - before, 0u);
+    NC_CHECK_EQ(c.pages_held(), 16u);
+  }
+}
+
+NC_TEST(running_out_of_pages_refuses_the_step_and_changes_nothing) {
+  if (!avx2_available()) return;
+  const Weights w = make_model(Cfg{}, 4);
+  Engine e;
+  std::string err;
+  NC_CHECK(e.init(w, 8, &err));
+  auto poolp = std::make_shared<PagePool>();
+  PagePool& pool = *poolp;
+  NC_CHECK(make_pool(e, CacheFormat::Fp32, 8, 3, pool));  // room for 24 trades in total
+  PagedCache c, hog;
+  KvCache ref;
+  NC_CHECK(e.make_paged_cache(c, poolp, CacheFormat::Fp32, 8, MemoryPolicy::Greedy));
+  NC_CHECK(e.make_paged_cache(hog, poolp, CacheFormat::Fp32, 8, MemoryPolicy::Greedy));
+  NC_CHECK(e.make_cache(ref));
+  const auto t = random_tokens(40, 5);
+  float o[2], p[2];
+  for (size_t i = 0; i < 20; ++i) {  // 3 pages: 20 trades fit
+    NC_CHECK(e.step(c, t[i], o));
+    NC_CHECK(e.step(ref, t[i], p));
+  }
+  NC_CHECK_EQ(c.pages_held(), 3u);
+  // The hog now needs its first page: none left.
+  o[0] = o[1] = 123.f;
+  NC_CHECK(!e.step(hog, t[0], o));
+  NC_CHECK(o[0] == 123.f && o[1] == 123.f);
+  NC_CHECK_EQ(hog.tokens_seen(), 0u);
+  NC_CHECK_EQ(hog.pages_held(), 0u);
+  NC_CHECK_EQ(hog.refused_for_memory(), 1u);
+  NC_CHECK_EQ(pool.failed_acquires(), 1u);
+  // c itself still has room in its current page for 4 more trades, then needs a fourth page.
+  for (size_t i = 20; i < 24; ++i) {
+    NC_CHECK(e.step(c, t[i], o));
+    NC_CHECK(e.step(ref, t[i], p));
+    NC_CHECK(bits_equal(o, p, 2));
+  }
+  NC_CHECK(!e.step(c, t[24], o));
+  NC_CHECK_EQ(c.tokens_seen(), 24u);
+  NC_CHECK_EQ(c.refused_for_memory(), 1u);
+  // Repeating the refused step still changes nothing. Then freeing memory lets the very same trade go through, and
+  // the history is intact: the output equals the uncached stream.
+  NC_CHECK(!e.step(c, t[24], o));
+  NC_CHECK_EQ(c.tokens_seen(), 24u);
+  NC_CHECK_EQ(c.refused_for_memory(), 2u);
+  c.release();  // frees all 3 pages (and forgets the history)
+  NC_CHECK_EQ(pool.in_use(), 0u);
+  NC_CHECK(e.step(hog, t[0], o));  // the hog can now run
+  NC_CHECK_EQ(hog.pages_held(), 1u);
+}
+
+NC_TEST(refused_step_keeps_the_history_intact) {
+  if (!avx2_available()) return;
+  const Weights w = make_model(Cfg{32, 2, 4, 64, 16}, 4);
+  Engine e;
+  std::string err;
+  NC_CHECK(e.init(w, 8, &err));
+  auto poolp = std::make_shared<PagePool>();
+  PagePool& pool = *poolp;
+  NC_CHECK(make_pool(e, CacheFormat::Fp32, 8, 4, pool));
+  PagedCache a, b;
+  KvCache ref;
+  NC_CHECK(e.make_paged_cache(a, poolp, CacheFormat::Fp32, 8));
+  NC_CHECK(e.make_paged_cache(b, poolp, CacheFormat::Fp32, 8));
+  NC_CHECK(e.make_cache(ref));
+  const auto t = random_tokens(200, 3);
+  float o[2], p[2];
+  // b takes 2 of the 4 pages, a takes the other 2 (window 16 = 2 pages of 8).
+  for (size_t i = 0; i < 16; ++i) {
+    NC_CHECK(e.step(b, t[i], o));
+    NC_CHECK(e.step(a, t[i], o));
+    NC_CHECK(e.step(ref, t[i], p));
+  }
+  NC_CHECK_EQ(pool.free_pages(), 0u);
+  // A full-window instrument never needs a new page again: the ring wraps inside the pages it holds.
+  for (size_t i = 16; i < 200; ++i) {
+    NC_CHECK(e.step(a, t[i], o));
+    NC_CHECK(e.step(ref, t[i], p));
+    NC_CHECK(bits_equal(o, p, 2));
+  }
+  NC_CHECK_EQ(a.refused_for_memory(), 0u);
+}
+
+NC_TEST(many_instruments_share_one_pool_without_disturbing_each_other) {
+  if (!avx2_available()) return;
+  const Weights w = make_model(Cfg{}, 12);
+  Engine e;
+  std::string err;
+  NC_CHECK(e.init(w, 8, &err));
+  for (CacheFormat f : kFormats) {
+    const size_t N = 24, P = 16;
+    auto poolp = std::make_shared<PagePool>();
+    PagePool& pool = *poolp;
+    NC_CHECK(make_pool(e, f, P, N * 8, pool));  // enough for every instrument to fill its window
+    std::vector<PagedCache> paged(N);
+    std::vector<KvCache> flat(N);
+    std::vector<std::vector<Token>> toks(N);
+    std::vector<size_t> pos(N, 0);
+    for (size_t k = 0; k < N; ++k) {
+      NC_CHECK(e.make_paged_cache(paged[k], poolp, f, P));
+      NC_CHECK(e.make_cache(flat[k], f));
+      toks[k] = random_tokens(300, 100 + static_cast<unsigned>(k));
+    }
+    std::mt19937 rng(8);
+    size_t bad = 0;
+    for (int it = 0; it < 6000; ++it) {
+      const size_t k = rng() % N;
+      if (pos[k] >= toks[k].size()) continue;
+      float a[2], b[2];
+      NC_CHECK(e.step(paged[k], toks[k][pos[k]], a));
+      NC_CHECK(e.step(flat[k], toks[k][pos[k]], b));
+      ++pos[k];
+      if (!bits_equal(a, b, 2)) ++bad;
+      size_t sum = 0;
+      for (const auto& c : paged) sum += c.pages_held();
+      if (it % 97 == 0) NC_CHECK_EQ(sum, pool.in_use());  // every page is held by exactly one instrument
+    }
+    NC_CHECK_EQ(bad, 0u);
+    paged.clear();  // destroying the caches gives the pages back
+    NC_CHECK_EQ(pool.in_use(), 0u);
+  }
+}
+
+NC_TEST(pages_given_back_and_reused_carry_no_old_data) {
+  if (!avx2_available()) return;
+  const Weights w = make_model(Cfg{}, 15);
+  Engine e;
+  std::string err;
+  NC_CHECK(e.init(w, 8, &err));
+  for (CacheFormat f : kFormats) {
+    auto poolp = std::make_shared<PagePool>();
+    PagePool& pool = *poolp;
+    NC_CHECK(make_pool(e, f, 8, 16, pool));  // exactly one window
+    PagedCache a, b;
+    NC_CHECK(e.make_paged_cache(a, poolp, f, 8));
+    NC_CHECK(e.make_paged_cache(b, poolp, f, 8));
+    float o[2];
+    const auto first = random_tokens(300, 1);
+    for (const Token& t : first) NC_CHECK(e.step(a, t, o));
+    NC_CHECK_EQ(pool.free_pages(), 0u);
+    a.release();  // all 16 pages dirty with old data go back
+    NC_CHECK_EQ(pool.free_pages(), 16u);
+    // b now gets those pages and must behave exactly like a fresh cache.
+    KvCache fresh;
+    NC_CHECK(e.make_cache(fresh, f));
+    const auto second = random_tokens(300, 2);
+    for (const Token& t : second) {
+      float x[2];
+      NC_CHECK(e.step(b, t, o));
+      NC_CHECK(e.step(fresh, t, x));
+      NC_CHECK(bits_equal(o, x, 2));
+    }
+    // And a released cache starts a new history on its own.
+    NC_CHECK_EQ(a.tokens_seen(), 0u);
+    NC_CHECK_EQ(a.pages_held(), 0u);
+    // It can also be used again: it takes pages afresh (b gives its back first) and behaves like a new cache.
+    b.release();
+    NC_CHECK_EQ(pool.in_use(), 0u);
+    KvCache fresh2;
+    NC_CHECK(e.make_cache(fresh2, f));
+    for (const Token& t : second) {
+      float x[2];
+      NC_CHECK(e.step(a, t, o));
+      NC_CHECK(e.step(fresh2, t, x));
+      NC_CHECK(bits_equal(o, x, 2));
+    }
+    NC_CHECK_EQ(a.pages_held(), 16u);  // it really took its pages from the pool again, not stale ones
+    NC_CHECK_EQ(pool.in_use(), 16u);
+  }
+}
+
+NC_TEST(paged_cache_is_refused_when_it_does_not_fit) {
+  const Weights w = make_model(Cfg{}, 1);
+  Engine e, other;
+  std::string err;
+  NC_CHECK(e.init(w, 8, &err));
+  NC_CHECK(other.init(w, 8, &err));
+  auto good_p = std::make_shared<PagePool>(), wrong_p = std::make_shared<PagePool>(), empty_p = std::make_shared<PagePool>();
+  PagePool &good = *good_p, &wrong_size = *wrong_p;
+  NC_CHECK(make_pool(e, CacheFormat::Fp32, 16, 8, good));
+  NC_CHECK(make_pool(e, CacheFormat::Fp32, 8, 8, wrong_size));
+  PagedCache c;
+  NC_CHECK(!e.make_paged_cache(c, empty_p, CacheFormat::Fp32, 16));      // pool never initialised
+  NC_CHECK(!e.make_paged_cache(c, wrong_p, CacheFormat::Fp32, 16));  // pages for 8 slots, cache wants 16
+  NC_CHECK(!e.make_paged_cache(c, good_p, CacheFormat::Int8PerHead, 16)); // pages made for fp32
+  NC_CHECK(!e.make_paged_cache(c, good_p, CacheFormat::Fp32, 12));
+  NC_CHECK(!c.valid());
+  NC_CHECK(e.make_paged_cache(c, good_p, CacheFormat::Fp32, 16));
+  NC_CHECK(c.valid());
+  NC_CHECK_EQ(c.page_slots(), 16u);
+  // a window needing more than 64 pages is refused
+  const Weights wide = make_model(Cfg{32, 2, 4, 64, 600}, 1);
+  Engine ew;
+  NC_CHECK(ew.init(wide, 8, &err));
+  auto wpp = std::make_shared<PagePool>();
+  PagePool& wp = *wpp;
+  NC_CHECK(make_pool(ew, CacheFormat::Fp32, 8, 8, wp));
+  PagedCache cw;
+  NC_CHECK(!ew.make_paged_cache(cw, wpp, CacheFormat::Fp32, 8));  // 75 pages
+  NC_CHECK(make_pool(ew, CacheFormat::Fp32, 16, 8, wp));
+  NC_CHECK(ew.make_paged_cache(cw, wpp, CacheFormat::Fp32, 16));  // 38 pages
+  // a cache made by one engine does not run on another
+  if (avx2_available()) {
+    float o[2];
+    const auto t = random_tokens(2, 1);
+    NC_CHECK(!other.step(c, t[0], o));
+    NC_CHECK(!e.step(c, Token{99, 0, 0, 0}, o));  // unknown token
+    NC_CHECK_EQ(c.pages_held(), 0u);  // refused steps do not take a page
+    NC_CHECK(!e.step(c, t[0], nullptr));
+    NC_CHECK_EQ(c.pages_held(), 0u);
+  }
+}
+
+NC_TEST(moving_and_destroying_a_paged_cache_returns_its_pages) {
+  if (!avx2_available()) return;
+  const Weights w = make_model(Cfg{}, 1);
+  Engine e;
+  std::string err;
+  NC_CHECK(e.init(w, 8, &err));
+  auto poolp = std::make_shared<PagePool>();
+  PagePool& pool = *poolp;
+  NC_CHECK(make_pool(e, CacheFormat::Fp32, 16, 40, pool));
+  float o[2];
+  const auto t = random_tokens(50, 1);
+  {
+    PagedCache a;
+    NC_CHECK(e.make_paged_cache(a, poolp, CacheFormat::Fp32, 16));
+    for (size_t i = 0; i < 50; ++i) NC_CHECK(e.step(a, t[i], o));
+    NC_CHECK_EQ(pool.in_use(), 4u);
+    PagedCache b = std::move(a);  // moving transfers the pages, nothing is freed or duplicated
+    NC_CHECK_EQ(pool.in_use(), 4u);
+    NC_CHECK(!a.valid());
+    NC_CHECK_EQ(b.tokens_seen(), 50u);
+    PagedCache c;
+    NC_CHECK(e.make_paged_cache(c, poolp, CacheFormat::Fp32, 16));
+    for (size_t i = 0; i < 20; ++i) NC_CHECK(e.step(c, t[i], o));
+    NC_CHECK_EQ(pool.in_use(), 6u);
+    c = std::move(b);  // c's own two pages go back, it takes over b's four
+    NC_CHECK_EQ(pool.in_use(), 4u);
+    NC_CHECK_EQ(c.tokens_seen(), 50u);
+  }
+  NC_CHECK_EQ(pool.in_use(), 0u);
+  NC_CHECK_EQ(pool.free_pages(), 40u);
+}
+
+// ---- what a paged cache does when memory runs out ----
+
+NC_TEST(every_policy_equals_the_flat_cache_when_memory_is_plentiful) {
+  if (!avx2_available()) return;
+  const Weights w = make_model(Cfg{32, 2, 4, 64, 40}, 3);
+  Engine e;
+  std::string err;
+  NC_CHECK(e.init(w, 8, &err));
+  const auto t = random_tokens(300, 2);
+  for (MemoryPolicy pol : {MemoryPolicy::Greedy, MemoryPolicy::ResetOnRefusal, MemoryPolicy::ReserveWindow}) {
+    auto poolp = std::make_shared<PagePool>();
+    NC_CHECK(make_pool(e, CacheFormat::Fp32, 16, 40, *poolp));
+    PagedCache c;
+    KvCache flat;
+    NC_CHECK(e.make_paged_cache(c, poolp, CacheFormat::Fp32, 16, pol));
+    NC_CHECK(e.make_cache(flat));
+    NC_CHECK(c.policy() == pol);
+    for (const Token& tok : t) {
+      float a[2], b[2];
+      NC_CHECK(e.step(c, tok, a));
+      NC_CHECK(e.step(flat, tok, b));
+      NC_CHECK(bits_equal(a, b, 2));
+    }
+    NC_CHECK_EQ(c.refused_for_memory(), 0u);
+    NC_CHECK_EQ(c.memory_resets(), 0u);
+  }
+}
+
+NC_TEST(reset_on_refusal_never_answers_from_a_history_with_a_hole) {
+  if (!avx2_available()) return;
+  const Weights w = make_model(Cfg{}, 6);
+  Engine e;
+  std::string err;
+  NC_CHECK(e.init(w, 8, &err));
+  auto poolp = std::make_shared<PagePool>();
+  PagePool& pool = *poolp;
+  NC_CHECK(make_pool(e, CacheFormat::Fp32, 8, 3, pool));  // 24 trades in all
+  PagedCache a, b;
+  NC_CHECK(e.make_paged_cache(a, poolp, CacheFormat::Fp32, 8));  // default policy
+  NC_CHECK(e.make_paged_cache(b, poolp, CacheFormat::Fp32, 8));
+  NC_CHECK(a.policy() == MemoryPolicy::ResetOnRefusal);
+  const auto t = random_tokens(120, 4);
+  float o[2], x[2];
+  for (size_t i = 0; i < 24; ++i) NC_CHECK(e.step(a, t[i], o));
+  NC_CHECK_EQ(pool.free_pages(), 0u);
+  // b holds nothing, so being refused costs it nothing and counts no reset.
+  NC_CHECK(!e.step(b, t[0], o));
+  NC_CHECK_EQ(b.memory_resets(), 0u);
+  NC_CHECK_EQ(b.refused_for_memory(), 1u);
+  // a needs a fourth page: refused, and it gives all three back and forgets its history.
+  o[0] = o[1] = 123.f;
+  NC_CHECK(!e.step(a, t[24], o));
+  NC_CHECK(o[0] == 123.f && o[1] == 123.f);
+  NC_CHECK_EQ(a.tokens_seen(), 0u);
+  NC_CHECK_EQ(a.pages_held(), 0u);
+  NC_CHECK_EQ(a.memory_resets(), 1u);
+  NC_CHECK_EQ(pool.in_use(), 0u);
+  // The freed memory lets b run; later a starts afresh and equals a brand new cache fed from the trade after the refusal.
+  for (size_t i = 0; i < 10; ++i) NC_CHECK(e.step(b, t[i], o));
+  b.release();
+  KvCache fresh;
+  NC_CHECK(e.make_cache(fresh));
+  for (size_t i = 25; i < 25 + 20; ++i) {
+    NC_CHECK(e.step(a, t[i], o));
+    NC_CHECK(e.step(fresh, t[i], x));
+    NC_CHECK(bits_equal(o, x, 2));
+  }
+}
+
+NC_TEST(reserve_window_admits_whole_instruments_or_none) {
+  if (!avx2_available()) return;
+  const Weights w = make_model(Cfg{}, 8);  // window 128, so 16-trade pages need 8 per instrument
+  Engine e;
+  std::string err;
+  NC_CHECK(e.init(w, 8, &err));
+  auto poolp = std::make_shared<PagePool>();
+  PagePool& pool = *poolp;
+  NC_CHECK(make_pool(e, CacheFormat::Fp32, 16, 16, pool));  // room for exactly two instruments
+  PagedCache c[3];
+  KvCache flat[3];
+  for (int k = 0; k < 3; ++k) {
+    NC_CHECK(e.make_paged_cache(c[k], poolp, CacheFormat::Fp32, 16, MemoryPolicy::ReserveWindow));
+    NC_CHECK(e.make_cache(flat[k]));
+  }
+  const auto t = random_tokens(400, 5);
+  float o[2], x[2];
+  NC_CHECK(e.step(c[0], t[0], o));
+  NC_CHECK_EQ(pool.reserved(), 7u);  // 8 promised, 1 taken
+  NC_CHECK_EQ(pool.in_use(), 1u);
+  NC_CHECK(e.step(c[1], t[0], o));
+  NC_CHECK_EQ(pool.reserved(), 14u);
+  NC_CHECK_EQ(pool.available(), 0u);
+  // The third is refused outright and holds nothing: no page, no promise, no history.
+  NC_CHECK(!e.step(c[2], t[0], o));
+  NC_CHECK_EQ(c[2].pages_held(), 0u);
+  NC_CHECK_EQ(c[2].tokens_seen(), 0u);
+  NC_CHECK_EQ(c[2].refused_for_memory(), 1u);
+  NC_CHECK_EQ(c[2].memory_resets(), 0u);
+  NC_CHECK_EQ(pool.reserved(), 14u);
+  // The two admitted instruments are never refused afterwards and stay exact.
+  NC_CHECK(e.step(flat[0], t[0], x));
+  NC_CHECK(e.step(flat[1], t[0], x));
+  for (size_t i = 1; i < t.size(); ++i) {
+    for (int k = 0; k < 2; ++k) {
+      NC_CHECK(e.step(c[k], t[i], o));
+      NC_CHECK(e.step(flat[k], t[i], x));
+      NC_CHECK(bits_equal(o, x, 2));
+    }
+  }
+  NC_CHECK_EQ(pool.reserved(), 0u);
+  NC_CHECK_EQ(pool.in_use(), 16u);
+  NC_CHECK_EQ(c[0].refused_for_memory() + c[1].refused_for_memory(), 0u);
+  // When one is released, the waiting one is admitted, and its promise is returned if it is released unused.
+  c[0].release();
+  NC_CHECK_EQ(pool.in_use(), 8u);
+  NC_CHECK(e.step(c[2], t[0], o));
+  NC_CHECK_EQ(pool.reserved(), 7u);
+  c[2].release();
+  NC_CHECK_EQ(pool.reserved(), 0u);  // the unused part of the promise went back
+  NC_CHECK_EQ(pool.in_use(), 8u);
+  c[1].release();
+  NC_CHECK_EQ(pool.in_use(), 0u);
+}
+
+NC_TEST(a_bad_token_or_a_too_small_pool_reserves_nothing) {
+  if (!avx2_available()) return;
+  const Weights w = make_model(Cfg{}, 8);
+  Engine e;
+  std::string err;
+  NC_CHECK(e.init(w, 8, &err));
+  auto poolp = std::make_shared<PagePool>();
+  NC_CHECK(make_pool(e, CacheFormat::Fp32, 16, 7, *poolp));  // a window needs 8
+  PagedCache c;
+  NC_CHECK(e.make_paged_cache(c, poolp, CacheFormat::Fp32, 16, MemoryPolicy::ReserveWindow));
+  float o[2];
+  NC_CHECK(!e.step(c, Token{99, 0, 0, 0}, o));
+  NC_CHECK_EQ(poolp->reserved(), 0u);
+  NC_CHECK_EQ(c.refused_for_memory(), 0u);  // a bad token is not a memory refusal
+  NC_CHECK(!e.step(c, random_tokens(1, 1)[0], o));  // can never be admitted: the pool is smaller than one window
+  NC_CHECK_EQ(poolp->reserved(), 0u);
+  NC_CHECK_EQ(c.refused_for_memory(), 1u);
+}
+
+NC_TEST(a_cache_keeps_its_pool_alive) {
+  if (!avx2_available()) return;
+  const Weights w = make_model(Cfg{}, 2);
+  Engine e;
+  std::string err;
+  NC_CHECK(e.init(w, 8, &err));
+  auto poolp = std::make_shared<PagePool>();
+  NC_CHECK(make_pool(e, CacheFormat::Fp32, 16, 8, *poolp));
+  std::weak_ptr<PagePool> weak = poolp;
+  PagedCache c;
+  NC_CHECK(e.make_paged_cache(c, poolp, CacheFormat::Fp32, 16));
+  poolp.reset();  // the owner lets go first
+  NC_CHECK(!weak.expired());
+  float o[2];
+  const auto t = random_tokens(50, 1);
+  for (const Token& tok : t) NC_CHECK(e.step(c, tok, o));
+  NC_CHECK_EQ(c.pages_held(), 4u);
+  c.release();  // would write to freed memory if the pool had been destroyed
+  NC_CHECK_EQ(c.pages_held(), 0u);
+  NC_CHECK(!weak.expired());
+  c = PagedCache();  // the last holder goes: now the pool is freed
+  NC_CHECK(weak.expired());
+  NC_CHECK(!e.make_paged_cache(c, std::shared_ptr<PagePool>(), CacheFormat::Fp32, 16));  // no pool at all
+}

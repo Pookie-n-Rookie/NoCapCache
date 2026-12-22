@@ -176,6 +176,113 @@ bool Engine::step(KvCache& cache, const Token& tok, float* out) {
   return true;
 }
 
+struct PagedCache::Data {
+  detail::PagedData kv;
+  const void* owner = nullptr;
+  std::shared_ptr<PagePool> keep_pool;  // keeps the pool alive for as long as this cache can touch it
+  ~Data() { give_back(); }
+  void give_back() {
+    if (!kv.pool) return;
+    for (uint32_t& id : kv.table) {
+      if (id != PagePool::kNone) kv.pool->release(id);
+      id = PagePool::kNone;
+    }
+    if (kv.reserved) kv.pool->unreserve(kv.reserved);
+    kv.reserved = 0, kv.held = 0, kv.n = 0;
+  }
+};
+PagedCache::PagedCache() = default;
+PagedCache::~PagedCache() = default;
+PagedCache::PagedCache(PagedCache&&) noexcept = default;
+PagedCache& PagedCache::operator=(PagedCache&& o) noexcept {
+  if (this != &o) {
+    if (d_) d_->give_back();  // the pages we held go back before we take over the other cache's
+    d_ = std::move(o.d_);
+  }
+  return *this;
+}
+size_t PagedCache::tokens_seen() const { return d_ ? d_->kv.n : 0; }
+size_t PagedCache::pages_held() const { return d_ ? d_->kv.held : 0; }
+size_t PagedCache::bytes_held() const { return d_ ? d_->kv.held * d_->kv.pool->page_bytes() : 0; }
+size_t PagedCache::page_slots() const { return d_ ? d_->kv.P : 0; }
+size_t PagedCache::refused_for_memory() const { return d_ ? d_->kv.refused : 0; }
+size_t PagedCache::memory_resets() const { return d_ ? d_->kv.resets : 0; }
+MemoryPolicy PagedCache::policy() const { return d_ ? d_->kv.policy : MemoryPolicy::ResetOnRefusal; }
+CacheFormat PagedCache::format() const { return d_ ? d_->kv.fmt : CacheFormat::Fp32; }
+void PagedCache::release() {
+  if (d_) d_->give_back();
+}
+
+bool Engine::page_bytes(CacheFormat fmt, size_t page_slots, size_t* bytes) const {
+  if (!s_ || page_slots == 0 || page_slots % 8 || page_slots > 512) return false;
+  const detail::Config& c = s_->m.cfg;
+  const size_t gs = fmt == CacheFormat::Fp32 ? 0 : (fmt == CacheFormat::Int8PerHead ? static_cast<size_t>(c.hd) : static_cast<size_t>(c.d));
+  const size_t ng = gs ? static_cast<size_t>(c.d) / gs : 0;
+  const size_t b = static_cast<size_t>(c.layers) * detail::layer_block_bytes(fmt, c.d, ng, page_slots);
+  if (b % 64) return false;
+  if (bytes) *bytes = b;
+  return true;
+}
+
+bool Engine::make_paged_cache(PagedCache& cache, const std::shared_ptr<PagePool>& pool, CacheFormat fmt, size_t page_slots,
+                              MemoryPolicy policy) const {
+  size_t need = 0;
+  if (!pool || !page_bytes(fmt, page_slots, &need) || pool->page_bytes() != need) return false;
+  const detail::Config& c = s_->m.cfg;
+  auto d = std::make_unique<PagedCache::Data>();
+  detail::PagedData& k = d->kv;
+  k.P = page_slots;
+  k.cap = (static_cast<size_t>(c.window) + page_slots - 1) / page_slots * page_slots;
+  k.np = k.cap / k.P;
+  if (k.np > detail::kMaxPages) return false;
+  k.fmt = fmt;
+  if (fmt != CacheFormat::Fp32) {
+    k.gs = fmt == CacheFormat::Int8PerHead ? static_cast<size_t>(c.hd) : static_cast<size_t>(c.d);
+    k.ng = static_cast<size_t>(c.d) / k.gs;
+  }
+  k.layer_bytes = need / static_cast<size_t>(c.layers);
+  k.pool = pool.get();
+  k.policy = policy;
+  d->keep_pool = pool;
+  k.table.assign(k.np, PagePool::kNone);
+  d->owner = s_.get();
+  cache.d_ = std::move(d);  // the old contents (if any) give their pages back first
+  return true;
+}
+
+bool Engine::step(PagedCache& cache, const Token& tok, float* out) {
+  if (!s_ || !cache.d_ || cache.d_->owner != s_.get() || !out || !avx2_available()) return false;
+  if (!tokens_ok(s_->m.cfg, &tok, 1)) return false;
+  detail::PagedData& k = cache.d_->kv;
+  // An empty history holds nothing and has promised nothing, so the first trade is the moment to be admitted.
+  if (k.policy == MemoryPolicy::ReserveWindow && k.n == 0) {
+    if (!k.pool->reserve(k.np)) return ++k.refused, false;  // not admitted: holds nothing
+    k.reserved = k.np;
+  }
+  const size_t pg = (k.n % k.cap) / k.P;
+  if (k.table[pg] == PagePool::kNone) {
+    uint32_t id;
+    if (k.reserved) {
+      id = k.pool->acquire_reserved();
+      if (id != PagePool::kNone) --k.reserved;
+    } else {
+      id = k.pool->acquire();
+    }
+    if (id == PagePool::kNone) {
+      ++k.refused;
+      if (k.policy == MemoryPolicy::ResetOnRefusal && k.held > 0) {  // a cache holding nothing has nothing to throw away
+        cache.d_->give_back();
+        ++k.resets;
+      }
+      return false;
+    }
+    k.table[pg] = id;
+    ++k.held;
+  }
+  detail::step_paged_avx2(s_->m, s_->sc, k, tok, out);
+  return true;
+}
+
 bool Engine::forward_fake_quant(CacheFormat fmt, const Token* toks, size_t L, float* out) {
   if (!s_ || L == 0 || L > s_->max_len || !toks || !out || !tokens_ok(s_->m.cfg, toks, L)) return false;
   const int gs = fmt == CacheFormat::Fp32 ? 0 : (fmt == CacheFormat::Int8PerHead ? s_->m.cfg.hd : s_->m.cfg.d);

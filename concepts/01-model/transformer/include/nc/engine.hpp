@@ -11,6 +11,7 @@
 #include <memory>
 #include <string>
 
+#include "nc/page_pool.hpp"
 #include "nc/weights.hpp"
 
 namespace nc {
@@ -53,6 +54,48 @@ class KvCache {
   std::unique_ptr<Data> d_;
 };
 
+// What a paged cache does when the pool has no page for its next trade.
+//   Greedy          refuse the trade and keep what it has. The trade is missing from its history, so later answers come
+//                   from a history with a hole in it. Only for comparison; never use it for real answers.
+//   ResetOnRefusal  refuse the trade, give every page back and forget the history, so the instrument starts a clean
+//                   history on its next trade. Answers are never based on a history with a hole, and the freed pages
+//                   let others finish. (Default.)
+//   ReserveWindow   on its first trade, promise itself all the pages a full window can need, or be refused outright and
+//                   hold nothing. Once admitted it can never be refused for memory. Pages are still only taken as the
+//                   history grows, but the promised ones are kept for it.
+enum class MemoryPolicy { Greedy, ResetOnRefusal, ReserveWindow };
+
+// The same keys and values as a KvCache, but kept in fixed-size pages taken from a shared PagePool as the history
+// grows, instead of one block sized for the full window. A page holds `page_slots` trades for every layer.
+// An instrument with 20 trades of history holds ceil(20 / page_slots) pages, not a full window. Output is bit-for-bit
+// the same as KvCache with the same format. The cache keeps the pool alive, so a pool can never be freed under it;
+// destroying or releasing the cache gives its pages back. A PagedCache, like a KvCache, belongs to one instrument and one thread.
+class PagedCache {
+ public:
+  PagedCache();
+  ~PagedCache();
+  PagedCache(PagedCache&&) noexcept;
+  PagedCache& operator=(PagedCache&&) noexcept;
+  PagedCache(const PagedCache&) = delete;
+  PagedCache& operator=(const PagedCache&) = delete;
+
+  bool valid() const { return d_ != nullptr; }
+  size_t tokens_seen() const;
+  size_t pages_held() const;
+  size_t bytes_held() const;      // pages_held * page size
+  size_t page_slots() const;
+  size_t refused_for_memory() const;  // steps refused because the pool had no page for them
+  size_t memory_resets() const;       // times the history was thrown away because of such a refusal
+  MemoryPolicy policy() const;
+  CacheFormat format() const;
+  void release();  // give every page back and forget the history
+
+ private:
+  friend class Engine;
+  struct Data;
+  std::unique_ptr<Data> d_;
+};
+
 class Engine {
  public:
   Engine();
@@ -86,6 +129,17 @@ class Engine {
   // history, but the work is one token, not the whole window. AVX2 only. Returns false, changing nothing
   // (the cache is not advanced), for an unknown token value, an unmade cache, or a CPU without AVX2.
   bool step(KvCache& cache, const Token& tok, float* out);
+
+  // Bytes one page must have for this model, format and page size (page_slots: a multiple of 8, at most 512).
+  bool page_bytes(CacheFormat fmt, size_t page_slots, size_t* bytes) const;
+  // Makes an empty paged cache that draws from `pool`; pool.page_bytes() must equal page_bytes(). No page is taken
+  // until the first step. Refuses (returns false) a mismatched or uninitialised pool, or a page size that would need
+  // more than 64 pages per window.
+  bool make_paged_cache(PagedCache& cache, const std::shared_ptr<PagePool>& pool, CacheFormat fmt, size_t page_slots,
+                        MemoryPolicy policy = MemoryPolicy::ResetOnRefusal) const;
+  // As step() above. Also returns false when the next trade needs a page the pool cannot give; what happens to the
+  // cache then depends on its MemoryPolicy.
+  bool step(PagedCache& cache, const Token& tok, float* out);
 
   // Test and measurement aid, not a serving path: the double-precision reference with every key and value passed
   // through the same quantise/dequantise as the int8 cache. The int8 cache must agree with this to float rounding.

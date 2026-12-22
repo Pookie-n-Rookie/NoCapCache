@@ -37,6 +37,8 @@ Without the cache, every new trade would recompute keys and values for all N tra
 
 Per layer: keys stored transposed, `[value index][slot]`, so one query value scores 8 trades at once; values stored `[slot][value index]`. Trade number p lives in slot `p % cap`, where `cap` is the window rounded up to a multiple of 8 (128 here). Because chunks of 8 start on multiples of 8 and `cap` is a multiple of 8, a chunk never wraps around the ring. Writing the new trade overwrites the one that just left the window.
 
+The attention code reads keys and values through a list of pages, and a flat cache is a list with one page. That is what lets the page pool store the same ring in small pieces without changing a single output bit (see `page-pool`).
+
 Memory per instrument at fp32: 2 layers x (keys + values) x 128 slots x 32 values x 4 bytes = 65,536 bytes (64 KiB), confirmed by `cache.bytes()` and a test. This is the number the next cache phases try to shrink.
 
 ## Threading model

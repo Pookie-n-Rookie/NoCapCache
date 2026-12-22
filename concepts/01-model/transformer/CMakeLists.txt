@@ -1,6 +1,6 @@
 add_library(nc_engine STATIC src/engine.cpp src/engine_ref.cpp src/engine_avx2.cpp)
 target_include_directories(nc_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(nc_engine PUBLIC nc_weights)
+target_link_libraries(nc_engine PUBLIC nc_weights nc_pagepool)
 # Only this file may use AVX2; the rest of the program runs on any x86-64 CPU.
 set_source_files_properties(src/engine_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
 

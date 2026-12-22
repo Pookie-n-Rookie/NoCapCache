@@ -68,8 +68,8 @@ Tick a box when the task is done and checked.
 - [x] Accuracy drift against memory saved
 
 ### Phase 5: page pool
-- [ ] Fixed-size pages from a shared pool
-- [ ] Waste and instruments per GB against fixed blocks
+- [x] Fixed-size pages from a shared pool
+- [x] Waste and instruments per GB against fixed blocks
 
 ### Phase 6: market-aware eviction
 - [ ] Importance scoring against most-recent
