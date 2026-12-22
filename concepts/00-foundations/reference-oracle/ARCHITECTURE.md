@@ -5,6 +5,50 @@ Written before the code. Updated afterwards with measured numbers only.
 ## Purpose
 For every fast piece, a deliberately simple and slow version that is easy to read and obviously correct. Fast code is checked against it, so a speedup can never hide a wrong answer.
 
+## Diagrams
+
+```mermaid
+flowchart LR
+  IN["Same input<br/>fixed-seed random and real recorded"] --> F["Fast version"]
+  IN --> O["Oracle<br/>simple and slow"]
+  F --> CMP{"Compare with the<br/>stated tolerance"}
+  O --> CMP
+  CMP -->|"match"| PASS["Pass"]
+  CMP -->|"differ"| INV["Investigate first.<br/>Never edit the oracle to fit."]
+  PASS --> MUT["Mutation check:<br/>break the code on purpose,<br/>a test must fail"]
+```
+
+Which oracle checks which piece:
+
+```mermaid
+flowchart LR
+  subgraph FASTSIDE["Fast components"]
+    A1["Transformer step with cache"]
+    A2["int8 cache"]
+    A3["Page pool"]
+    A4["Eviction"]
+    A5["Histogram"]
+    A6["SPSC queue"]
+    A7["Data merge"]
+  end
+  subgraph ORACLES["Oracles"]
+    B1["Double precision full recompute"]
+    B2["Float result"]
+    B3["Vector per instrument"]
+    B4["Plain deque with simple scoring"]
+    B5["Sort all samples"]
+    B6["Mutex queue"]
+    B7["Load all, then sort"]
+  end
+  A1 --- B1
+  A2 --- B2
+  A3 --- B3
+  A4 --- B4
+  A5 --- B5
+  A6 --- B6
+  A7 --- B7
+```
+
 ## What gets an oracle
 - Transformer step: plain double-precision code that recomputes attention over the whole window, with no cache and no tricks.
 - KV cache: the oracle is the full recompute above; outputs must match.

@@ -25,6 +25,35 @@ If a test waits for a slow response before sending the next request, slow moment
 - `ScopedTimer` and a manual start/stop pair for hot code
 - A runner that does warm-up, repeats, pins the thread, and prints a stable report format
 
+## Diagrams
+
+How one measurement is taken:
+
+```mermaid
+flowchart LR
+  A["Warm-up runs<br/>discarded"] --> B["Pinned timed loop"]
+  B --> C["Read clock: start"]
+  C --> D["Code under test"]
+  D --> E["Read clock: end"]
+  E --> F["Subtract the measured<br/>clock overhead"]
+  F --> G["Record in this thread's<br/>histogram"]
+  G --> B
+  G --> H["At the end: merge all<br/>thread histograms"]
+  H --> I["Report min, median, p99,<br/>p99.9, max, sample count"]
+```
+
+Why timing from the intended start matters (coordinated omission):
+
+```mermaid
+flowchart TB
+  subgraph WRONG["Wrong: wait for each reply before sending the next"]
+    W1["A stall of 1 ms happens"] --> W2["Only ONE request is delayed"] --> W3["The stall barely shows in the percentiles"]
+  end
+  subgraph RIGHT["Right: a fixed schedule of intended send times"]
+    R1["A stall of 1 ms happens"] --> R2["Every request that should have<br/>been sent during it counts as late"] --> R3["The stall shows up honestly"]
+  end
+```
+
 ## Testing
 - Oracle: sort all samples and take exact percentiles; histogram output must match within its stated relative error.
 - Edge cases: empty histogram, one sample, values at bucket edges, maximum value, merging empty histograms.

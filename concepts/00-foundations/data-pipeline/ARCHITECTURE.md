@@ -18,6 +18,31 @@ Turn public Binance trade files into a clean, time-ordered stream of events acro
 4. **Split:** earlier days train the model, later days test it. No instrument-day appears in both.
 5. **Scale-up (benchmark only):** replay real streams under extra fake instrument ids, shifted in time with a fixed seed so they do not tick in lockstep. Never used for prediction results.
 
+## Diagrams
+
+```mermaid
+flowchart LR
+  D["Download zip<br/>and checksum"] --> V{"Checksum ok?"}
+  V -->|"no"| X["Reject and refetch"]
+  V -->|"yes"| CV["Stream-convert to a compact<br/>binary file per instrument per day"]
+  CV --> MG["K-way merge by time"]
+  MG --> SP{"Split by day"}
+  SP --> TR["Earlier days:<br/>model training"]
+  SP --> TE["Later days:<br/>testing and replay"]
+  MG --> SC["Scale-up: fake instrument ids<br/>and time shifts<br/>benchmark only"]
+```
+
+How the merge keeps memory low (only one record per file is held at a time):
+
+```mermaid
+flowchart LR
+  F1["File: instrument A"] --> H["Min-heap<br/>one pending record<br/>per file"]
+  F2["File: instrument B"] --> H
+  F3["File: instrument C"] --> H
+  H --> OUT["Next record in time order"]
+  OUT -->|"refill from the same file"| H
+```
+
 ## Binary record
 Fixed width, no padding surprises, little endian. Fields: time, price as an integer number of ticks, quantity as an integer count of the smallest unit, side flag. The exact layout is fixed with a static check on size.
 
