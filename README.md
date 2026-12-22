@@ -56,8 +56,8 @@ Tick a box when the task is done and checked.
 - [x] Weight format and the export and load round trip
 
 ### Phase 2: single-instrument engine
-- [ ] C++ forward pass with AVX2, no cache
-- [ ] Parity with the Python model within the stated tolerance
+- [x] C++ forward pass with AVX2, no cache
+- [x] Parity with the Python model within the stated tolerance
 
 ### Phase 3: KV cache
 - [ ] Sliding-window cache, output identical to full recompute
@@ -93,7 +93,12 @@ Tick a box when the task is done and checked.
 ### Phase 10: optional
 - [ ] Shared keys and values (GQA), retrain and stack with int8
 
-### Phase 11: write-up
+### Phase 11: showcase UI (built last)
+- [ ] Engine writes a metrics stream that never blocks the hot path
+- [ ] Local dashboard: latency percentiles, memory per instrument, cache-cliff chart, staleness under bursts
+- [ ] 60 to 90 second screen recording and the README headline chart
+
+### Phase 12: write-up
 - [ ] Ablation table and the headline chart
 - [ ] Honest limits and negative results
 - [ ] Short comparison with public industry practice

@@ -30,6 +30,7 @@ flowchart LR
 - `python train.py transformer|gru --steps 3000` reads the converted event files and writes `{kind}.pt`, `meta.json` (bucket edges, target mean and std) and a log.
 - `python evaluate.py` scores both models and two baselines on the test day.
 - `python export_weights.py transformer|gru` writes the weight file; `roundtrip_check.py` compares it with the C++ tool.
+- `python parity_fixture.py random|trained DIR` records PyTorch outputs that the C++ engine is checked against (see transformer).
 
 ## Data layout and memory
 
