@@ -197,7 +197,7 @@ flowchart LR
 
 ## 13. Decisions still open
 
-- exact instrument list and count (needs the data site check)
+- exact instrument list and count: settled for now, 184 instruments for 2023-06-01 to 2023-06-07
 - CPU or the RTX 3050 for training
 - fixed page size and window length (set by experiment)
 - whether the optional GQA phase happens

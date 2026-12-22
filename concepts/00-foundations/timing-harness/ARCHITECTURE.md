@@ -75,4 +75,30 @@ flowchart TB
 - Turbo boost changes clock speed during runs; reported as run-to-run spread.
 
 ## Measured result
-(empty until built)
+Machine: Ryzen 5 5600H laptop, WSL2 (Ubuntu 24.04, GCC 13) and native Windows (MinGW GCC 16.2). All numbers measured, one pinned core.
+
+Tests: 22 cases pass with GCC 13, Clang 18, ASan + UBSan, and natively on Windows. 13 mutants of the timing code (9 histogram, 2 clock, 2 runner) were all caught.
+
+Clock:
+
+| | WSL2 | Windows native |
+|---|---|---|
+| Cycle counter used (invariant TSC reported) | yes | yes |
+| Clock read overhead, median | 9 ns | 10 ns |
+| Drift against the OS clock over 1 s | +4.0 ppm | +2.2 ppm |
+| Histogram record() | 1.37 ns | 1.71 ns |
+| Cycle counter rate as calibrated | 3.593 GHz | 3.294 GHz |
+
+The counter rate differs between environments, which is why it is calibrated against the OS clock at startup and never assumed.
+
+Jitter, 3 runs of 20 million back-to-back clock reads each (about 0.3 s per run), pinned to core 2:
+
+| | WSL2 | Windows native |
+|---|---|---|
+| Median gap | 18 ns | 20 ns |
+| p99.9 gap | 19 ns | 21 to 31 ns |
+| Largest gap | 59 to 463 us | 96 to 325 us |
+| Gaps over 10 us (per run) | 26 to 62 | 69 to 259 |
+| Gaps over 100 us (per run) | 0 to 2 | 0 to 8 |
+
+Reading: in this test WSL2 showed no extra jitter compared with native Windows. The rare gaps of tens of microseconds to half a millisecond are most likely OS interrupts and scheduling, and they set the floor for every later latency tail. Limits: three short runs, power plan and background load not controlled beyond a quiet machine, so treat the exact counts as indicative.

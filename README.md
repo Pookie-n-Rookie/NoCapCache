@@ -28,7 +28,9 @@ Everything is measured, including the slowest cases, and the results are reporte
 - `data/` local only, never committed
 
 ## Data
-Public Binance trade files, downloaded locally by the scripts in `tools/`. Raw files are never redistributed.
+Binance public market data from data.binance.vision: USD-M futures aggregated trades for 184 instruments, 2023-06-01 to 2023-06-07. It is downloaded locally by the scripts in `tools/`. Raw and converted data files are never committed or redistributed.
+
+The data is provided by Binance under CC BY-NC-SA 4.0 and the Binance Vision dataset terms. Results, charts and anything derived from it are shared here with attribution to Binance Vision, under the same non-commercial licence. This project is for learning and is not affiliated with or endorsed by Binance.
 
 ## Progress
 
@@ -38,14 +40,14 @@ Tick a box when the task is done and checked.
 - [x] Repository and directory structure
 - [x] System architecture with diagrams (`docs/ARCHITECTURE.md`)
 - [x] One diagram per concept
-- [ ] Check the data site: instrument list, file sizes, real column layout
-- [ ] Confirm the build setup in WSL2 (compiler, CMake, sanitizers)
+- [x] Check the data site: instrument list, file sizes, real column layout
+- [x] Confirm the build setup in WSL2 (compiler, CMake, sanitizers)
 
 ### Phase 0: foundations
-- [ ] Timing harness: clock, histogram, coordinated-omission handling, tests
-- [ ] Data pipeline: download with checksums, convert to binary, k-way merge, tests
-- [ ] Reference oracle helpers and the differential-test setup
-- [ ] Native Windows cross-check of timing noise
+- [x] Timing harness: clock, histogram, coordinated-omission handling, tests
+- [x] Data pipeline: download with checksums, convert to binary, k-way merge, tests
+- [x] Reference oracle helpers and the differential-test setup
+- [x] Native Windows cross-check of timing noise
 
 ### Phase 1: the model
 - [ ] Token definition and bucket edges

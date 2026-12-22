@@ -86,4 +86,6 @@ Run oracle and fast version on the same inputs, including random inputs with fix
 After each new test suite, break the code on purpose in several ways and confirm at least one test fails each time. Surviving mutants are reported and either killed with a new test or explained.
 
 ## Measured result
-(empty until built)
+Tests: 4 oracle self-tests on hand-computed answers pass. Overall mutation result across the whole of Phase 0: 32 mutants, 30 killed, 2 survived (both equivalent, see data-pipeline). Earlier rounds found real weak spots: no test noticed a percentile reported above the true maximum, a histogram reset keeping the old minimum, or the clock overhead statistic returning the maximum instead of the median. Each got a test.
+
+The oracles used so far: exact percentile by sorting, decimal parsing by string manipulation, and the merge by sorting the union. They are compared against the fast versions on fixed-seed random inputs and on real data.

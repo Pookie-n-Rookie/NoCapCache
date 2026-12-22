@@ -67,8 +67,17 @@ Never load a whole day or a whole week. The Windows machine has little free RAM,
 - Mutation checks on the merge and the ordering rule.
 
 ## Known risks
-- Number of instruments and file sizes are not yet checked.
+- Instrument count and file sizes are now known (184 instruments, 1,288 files); see the measured result.
 - Millisecond timestamps limit how fine the timing tests can be; synthetic load covers that.
 
 ## Measured result
-(empty until built)
+Data: 184 USD-M futures instruments x 7 days (2023-06-01 to 2023-06-07) of aggregated trades. 1,288 files, 1.6 GB zipped, every checksum verified, 0 failed downloads. Converted to 4.2 GB of binary event files with 0 failed conversions: 112,087,292 events.
+
+Tests: 24 cases pass with GCC, Clang and ASan + UBSan. 16 mutants of the data code were killed, 2 survived and both are equivalent (an 8-field row is also rejected by the later true/false check, and the zero-value early return is only a shortcut).
+
+Real-data findings:
+- Binance writes small prices in scientific notation (for example 8.68E-4). The first parser rejected them and 26 of the first 515 files failed. The parser now accepts an exponent, but only when the value is exactly representable at 1e-8 resolution.
+- Merge, full week: 1,288 files merged in 29.2 s (3.8 million events/s) with 0 ordering violations, 112,087,292 events, on WSL's own disk.
+- Merge needs one open file per input, so the default open-file limit of 1,024 fails with 1,288 files. `ulimit -n 4096` fixes it.
+- Same merge on a 40-instrument subset (280 files, 23.4 million events): 16.3 million events/s on WSL's own disk against 0.4 million/s when the files sit on the Windows drive mounted under /mnt/d. Keep replay data on WSL's native disk or in memory.
+- Memory: reading buffers of 64 KB per file keep the merge's working memory around 10 MB. The first design used 1 MB per file, which would have been 1.3 GB for this data.
