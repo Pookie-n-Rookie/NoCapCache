@@ -80,15 +80,15 @@ Tick a box when the task is done and checked.
 - [x] Synthetic scale-up to 1,000 and 5,000 instruments, for speed and memory only
 
 ### Phase 8: threading
-- [ ] SPSC queue with ThreadSanitizer clean
-- [ ] Router, sharding and core pinning
-- [ ] False-sharing before and after
-- [ ] Scaling from 1 to 5 workers
+- [x] SPSC queue with ThreadSanitizer clean
+- [x] Router, sharding and core pinning
+- [x] False-sharing before and after
+- [x] Scaling from 1 to 5 workers
 
 ### Phase 9: bursts
-- [ ] Conflation of stale events
-- [ ] Tail latency and staleness under bursts, conflation on and off
-- [ ] SPSC against a mutex queue
+- [x] Conflation of stale events
+- [x] Tail latency and staleness under bursts, conflation on and off
+- [x] SPSC against a mutex queue
 
 ### Phase 10: optional
 - [ ] Shared keys and values (GQA), retrain and stack with int8
