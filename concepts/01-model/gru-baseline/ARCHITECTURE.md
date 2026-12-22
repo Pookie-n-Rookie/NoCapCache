@@ -1,4 +1,12 @@
-# GRU baseline: architecture
+# GRU baseline
+
+## In plain words
+
+A smaller, simpler kind of memory model used as a fair comparison, to show where the transformer's bigger memory pays off and where it does not.
+
+Connects to: Compared against the transformer.
+
+Status: not built.
 
 Written before the code, updated afterwards with measured numbers only.
 

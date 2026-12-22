@@ -1,4 +1,12 @@
-# Core scaling: architecture
+# Core scaling
+
+## In plain words
+
+How much faster the engine gets as you add cores, from 1 to 6.
+
+Connects to: Tests sharding-pinning.
+
+Status: not built.
 
 Written before the code, updated afterwards with measured numbers only.
 

@@ -1,4 +1,12 @@
-# Shared keys and values (GQA): architecture
+# Shared keys and values (GQA)
+
+## In plain words
+
+Several attention heads share one set of notes instead of each keeping their own, so the cache shrinks several times. Optional experiment.
+
+Connects to: Stacks on kv and int8-quant.
+
+Status: not built.
 
 Written before the code, updated afterwards with measured numbers only.
 

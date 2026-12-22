@@ -1,4 +1,14 @@
-# Reference oracle: architecture
+# Reference oracle
+
+## In plain words
+
+A deliberately simple, slow version of every fast component. It is easy to read and almost impossible to get wrong.
+
+Fast code is easy to get subtly wrong. By running both versions on the same input and comparing, any speedup is proven to keep the right answer.
+
+Connects to: The tests of every other concept use it.
+
+Status: not built.
 
 Written before the code. Updated afterwards with measured numbers only.
 

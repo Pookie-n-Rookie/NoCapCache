@@ -1,4 +1,12 @@
-# False sharing: architecture
+# False sharing
+
+## In plain words
+
+A hidden slowdown where two cores fight over the same cache line. Measured before and after fixing it with padding.
+
+Connects to: Affects queues and worker state.
+
+Status: not built.
 
 Written before the code, updated afterwards with measured numbers only.
 

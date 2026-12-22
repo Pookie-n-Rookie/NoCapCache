@@ -1,4 +1,12 @@
-# SPSC queue: architecture
+# SPSC queue
+
+## In plain words
+
+A one-writer, one-reader conveyor belt between two threads that never makes either wait. Used to hand trades to the right worker.
+
+Connects to: Connects the router to every worker.
+
+Status: not built.
 
 Written before the code, updated afterwards with measured numbers only.
 

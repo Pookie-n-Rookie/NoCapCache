@@ -1,4 +1,12 @@
-# Staleness: architecture
+# Staleness
+
+## In plain words
+
+Measures how old the data is by the time a signal comes out. The honest score for how well bursts are handled.
+
+Connects to: Reports on conflation results.
+
+Status: not built.
 
 Written before the code, updated afterwards with measured numbers only.
 

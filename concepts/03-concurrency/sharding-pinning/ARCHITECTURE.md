@@ -1,4 +1,12 @@
-# Sharding and core pinning: architecture
+# Sharding and core pinning
+
+## In plain words
+
+Each CPU core owns a fixed group of instruments, so its notes are never shared and no locks are needed.
+
+Connects to: Uses the spsc-queue.
+
+Status: not built.
 
 Written before the code, updated afterwards with measured numbers only.
 

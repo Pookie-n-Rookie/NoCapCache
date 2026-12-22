@@ -1,4 +1,12 @@
-# KV cache: architecture
+# KV cache
+
+## In plain words
+
+Each instrument keeps notes on its last 128 trades, so a new trade needs a quick update instead of re-reading everything. The baseline technique.
+
+Connects to: Base for int8, page pool, eviction and gqa.
+
+Status: not built.
 
 Written before the code, updated afterwards with measured numbers only.
 

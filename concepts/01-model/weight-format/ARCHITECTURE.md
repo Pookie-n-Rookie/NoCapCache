@@ -1,4 +1,12 @@
-# Weight format: architecture
+# Weight format
+
+## In plain words
+
+A simple binary file layout for the model's numbers, so Python can save them and C++ can load them exactly.
+
+Connects to: Bridge between training and the engine.
+
+Status: not built.
 
 Written before the code, updated afterwards with measured numbers only.
 

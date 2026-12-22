@@ -1,4 +1,12 @@
-# Cache-cliff benchmark: architecture
+# Cache-cliff benchmark
+
+## In plain words
+
+The headline chart: how latency grows as the number of active instruments grows and the notes stop fitting in fast memory.
+
+Connects to: Compares every cache method.
+
+Status: not built.
 
 Written before the code, updated afterwards with measured numbers only.
 

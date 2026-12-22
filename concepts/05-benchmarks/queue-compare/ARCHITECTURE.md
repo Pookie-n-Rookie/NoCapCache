@@ -1,4 +1,12 @@
-# Queue comparison: architecture
+# Queue comparison
+
+## In plain words
+
+The conveyor-belt queue against an ordinary locked queue, under sudden rushes of trades.
+
+Connects to: Tests spsc-queue.
+
+Status: not built.
 
 Written before the code, updated afterwards with measured numbers only.
 

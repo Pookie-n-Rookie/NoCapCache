@@ -1,4 +1,12 @@
-# int8 quantization: architecture
+# int8 quantization
+
+## In plain words
+
+Write the notes with small whole numbers instead of long decimals. Smaller notes, more of them fit in fast memory, at a small cost in accuracy.
+
+Connects to: Stacks on kv.
+
+Status: not built.
 
 Written before the code, updated afterwards with measured numbers only.
 

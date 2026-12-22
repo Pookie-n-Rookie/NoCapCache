@@ -1,4 +1,12 @@
-# Page pool: architecture
+# Page pool
+
+## In plain words
+
+Memory is handed out in fixed-size pages from one shared pool. Busy instruments get more pages and quiet ones fewer, with no waste and no allocation on the hot path.
+
+Connects to: Holds the kv cache memory.
+
+Status: not built.
 
 Written before the code, updated afterwards with measured numbers only.
 

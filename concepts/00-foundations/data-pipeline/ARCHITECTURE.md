@@ -1,4 +1,14 @@
-# Data pipeline: architecture
+# Data pipeline
+
+## In plain words
+
+The tools that turn public Binance trade files into a clean stream of trades, one after another in time order, across many coins, without loading everything into memory.
+
+The model needs real trades to learn from, and the engine needs a realistic stream to be tested on. Real files are large and messy, so they are checked, converted to a compact format, and merged carefully.
+
+Connects to: Feeds the model training and every replay test and benchmark.
+
+Status: not built.
 
 Written before the code. Updated afterwards with measured numbers only.
 

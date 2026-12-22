@@ -1,4 +1,12 @@
-# Training (Python): architecture
+# Training (Python)
+
+## In plain words
+
+Where the model learns, using earlier days of data and testing on later days so the results are honest.
+
+Connects to: Produces the weights file the C++ engine loads.
+
+Status: not built.
 
 Written before the code, updated afterwards with measured numbers only.
 

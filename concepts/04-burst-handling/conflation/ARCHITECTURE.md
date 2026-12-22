@@ -1,4 +1,12 @@
-# Conflation: architecture
+# Conflation
+
+## In plain words
+
+When a rush of trades arrives, skip older updates for an instrument if a newer one is already waiting, because stale news is worthless.
+
+Connects to: Sits between the queue and the model.
+
+Status: not built.
 
 Written before the code, updated afterwards with measured numbers only.
 

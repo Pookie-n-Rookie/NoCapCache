@@ -1,4 +1,12 @@
-# Transformer model: architecture
+# Transformer model
+
+## In plain words
+
+The tiny AI that reads recent trades of one instrument and guesses what happens next. Like a miniature chatbot where each trade is a word.
+
+Connects to: Uses the cache methods; trained by training-python.
+
+Status: not built.
 
 Written before the code, updated afterwards with measured numbers only.
 
