@@ -50,10 +50,10 @@ Tick a box when the task is done and checked.
 - [x] Native Windows cross-check of timing noise
 
 ### Phase 1: the model
-- [ ] Token definition and bucket edges
-- [ ] Train the transformer and the GRU in Python on earlier days
-- [ ] Evaluate on later days against a trivial baseline
-- [ ] Weight format and the export and load round trip
+- [x] Token definition and bucket edges
+- [x] Train the transformer and the GRU in Python on earlier days
+- [x] Evaluate on later days against a trivial baseline
+- [x] Weight format and the export and load round trip
 
 ### Phase 2: single-instrument engine
 - [ ] C++ forward pass with AVX2, no cache
