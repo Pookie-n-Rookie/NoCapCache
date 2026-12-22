@@ -23,6 +23,7 @@ Everything is measured, including the slowest cases, and the results are reporte
 
 ## Layout
 - `concepts/` one folder per idea, grouped by category, each with one ARCHITECTURE.md: a plain-language intro, a diagram and the design
+- `concepts/06-showcase/dashboard.html` is the dashboard: one self-contained page, open it in a browser (no server)
 - `docs/` system design and glossary, plus final results
 - `tools/` data download and chart scripts
 - `data/` local only, never committed
@@ -94,9 +95,9 @@ Tick a box when the task is done and checked.
 - [x] Shared keys and values (GQA), retrain and stack with int8
 
 ### Phase 11: showcase UI (built last)
-- [ ] Engine writes a metrics stream that never blocks the hot path
-- [ ] Local dashboard: latency percentiles, memory per instrument, cache-cliff chart, staleness under bursts
-- [ ] 60 to 90 second screen recording and the README headline chart
+- [x] Engine writes a metrics stream that never blocks the hot path
+- [x] Local dashboard: latency percentiles, memory per instrument, cache-cliff chart, staleness under bursts
+- [ ] 60 to 90 second screen recording (made by the project owner); the README headline chart is done: `concepts/06-showcase/headline.png`
 
 ### Phase 12: write-up
 - [ ] Ablation table and the headline chart

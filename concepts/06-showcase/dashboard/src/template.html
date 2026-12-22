@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NoCapCache</title>
+<style>
+:root { color-scheme: light; --bg:#f4f5f7; --card:#ffffff; --card2:#f0f2f5; --text:#14171c; --muted:#5f6773; --line:#e3e6eb; --grid:#e9ecf0;
+  --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#f2a600; --shadow:0 1px 2px rgba(16,24,40,.06), 0 4px 16px rgba(16,24,40,.05); }
+@media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) { color-scheme: dark; --bg:#0e1116; --card:#171b22; --card2:#1f242d;
+  --text:#eceff4; --muted:#98a1ae; --line:#272d37; --grid:#262c36; --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --shadow:0 1px 2px rgba(0,0,0,.4); } }
+:root[data-theme="dark"] { color-scheme: dark; --bg:#0e1116; --card:#171b22; --card2:#1f242d; --text:#eceff4; --muted:#98a1ae; --line:#272d37; --grid:#262c36;
+  --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --shadow:0 1px 2px rgba(0,0,0,.4); }
+* { box-sizing:border-box; } html { scroll-behavior:smooth; scroll-padding-top:70px; }
+body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing:antialiased; }
+nav { position:sticky; top:0; z-index:10; display:flex; align-items:center; gap:6px; padding:10px 28px; background:color-mix(in srgb, var(--bg) 86%, transparent);
+  backdrop-filter:blur(10px); border-bottom:1px solid var(--line); }
+nav .brand { font-weight:700; letter-spacing:-.01em; margin-right:14px; font-size:16px; } nav .brand span { color:var(--s1); }
+nav a { color:var(--muted); text-decoration:none; font-size:13.5px; padding:6px 11px; border-radius:8px; } nav a:hover { color:var(--text); background:var(--card2); }
+nav .sp { flex:1; }
+button, select { font:inherit; font-size:13px; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px 11px; cursor:pointer; }
+button:hover { background:var(--card2); }
+.wrap { max-width:1280px; margin:0 auto; padding:0 28px 60px; }
+.hero { padding:44px 0 26px; } .hero h1 { margin:0 0 10px; font-size:clamp(28px,4vw,44px); line-height:1.1; letter-spacing:-.03em; max-width:20ch; }
+.hero p { margin:0; color:var(--muted); max-width:62ch; font-size:16px; }
+.stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:14px; margin:26px 0 8px; }
+.stat { background:var(--card); border-radius:14px; padding:16px 18px; box-shadow:var(--shadow); border-top:3px solid var(--c, var(--s1)); }
+.stat b { display:block; font-size:26px; font-weight:700; letter-spacing:-.02em; line-height:1.15; } .stat span { color:var(--muted); font-size:13px; display:block; margin-top:4px; }
+.card { background:var(--card); border-radius:16px; padding:22px 24px; box-shadow:var(--shadow); margin-top:18px; }
+.card h2 { margin:0; font-size:20px; letter-spacing:-.02em; } .card .lead { margin:4px 0 14px; color:var(--muted); max-width:78ch; }
+.row { display:flex; gap:14px; flex-wrap:wrap; align-items:center; margin:6px 0 12px; font-size:13px; color:var(--muted); }
+.seg { display:inline-flex; background:var(--card2); border-radius:9px; padding:3px; gap:2px; }
+.seg button { border:0; background:none; padding:5px 12px; border-radius:7px; color:var(--muted); } .seg button.on { background:var(--card); color:var(--text); box-shadow:0 1px 2px rgba(0,0,0,.12); }
+.cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:26px; }
+.cols.two { grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); }
+.chart h3 { margin:0 0 2px; font-size:13.5px; font-weight:600; } .chart .cap { color:var(--muted); font-size:12.5px; margin:0 0 6px; }
+.legend { display:flex; gap:16px; flex-wrap:wrap; font-size:12.5px; color:var(--muted); margin:2px 0 4px; }
+.legend i { display:inline-block; width:16px; height:3px; border-radius:2px; vertical-align:middle; margin-right:6px; }
+svg { display:block; overflow:visible; } svg text { fill:var(--muted); font-size:12px; font-family:inherit; } .grid { stroke:var(--grid); } .axis { stroke:var(--line); }
+.tip { position:fixed; pointer-events:none; background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:8px 11px; font-size:12.5px;
+  box-shadow:0 6px 24px rgba(0,0,0,.18); display:none; z-index:20; white-space:nowrap; line-height:1.55; } .tip b { font-weight:650; }
+details { margin-top:10px; } summary { cursor:pointer; color:var(--muted); font-size:13px; }
+table { border-collapse:collapse; font-size:12.5px; margin-top:8px; width:100%; } td, th { border-bottom:1px solid var(--line); padding:5px 8px; text-align:right; font-weight:400; }
+th { color:var(--muted); } th:first-child, td:first-child { text-align:left; }
+.note { color:var(--muted); font-size:12.5px; margin:12px 0 0; max-width:90ch; }
+.pill { display:inline-block; padding:2px 9px; border-radius:99px; background:var(--card2); font-size:12px; color:var(--muted); }
+label.file { cursor:pointer; border:1px dashed var(--line); border-radius:8px; padding:5px 11px; } label.file input { display:none; }
+footer { margin-top:30px; color:var(--muted); font-size:12.5px; max-width:90ch; }
+@media (max-width:640px) { nav a { display:none; } .wrap { padding:0 16px 40px; } .card { padding:16px; } }
+</style>
+</head>
+<body>
+<nav>
+  <div class="brand">NoCap<span>Cache</span></div>
+  <a href="#stream">Live stream</a><a href="#memory">Memory</a><a href="#cliff">Cache cliff</a><a href="#bursts">Bursts</a>
+  <div class="sp"></div><button id="theme" title="Switch light / dark">Light / dark</button>
+</nav>
+<div class="wrap">
+  <div class="hero">
+    <h1>How little memory does each instrument need?</h1>
+    <p>One small streaming transformer per instrument, served from a C++ engine. These panels are drawn from the project's own measurements: nothing on this page is typed in by hand.</p>
+    <div class="stats" id="stats"></div>
+  </div>
+
+  <section class="card" id="stream">
+    <h2>Live metrics stream</h2>
+    <p class="lead">Every worker drops a small sample into its own mailbox every 4,096 trades. A separate thread writes them out as lines. If nobody reads, the worker throws the sample away instead of waiting.</p>
+    <div class="row"><label>Run <select id="run"></select></label>
+      <label class="file">Load your own stream<input type="file" id="file" accept=".jsonl,.json,.txt"></label><span class="pill" id="runinfo"></span></div>
+    <div class="cols">
+      <div class="chart"><h3>Time to answer a trade</h3><p class="cap">From when the trade was due to when its answer was ready.</p><div id="c-e2e"></div></div>
+      <div class="chart"><h3>Model step only</h3><p class="cap">Time spent inside the engine for one trade.</p><div id="c-step"></div></div>
+      <div class="chart"><h3>Longest worker queue</h3><p class="cap">Trades waiting for a worker.</p><div id="c-q"></div></div>
+    </div>
+    <p class="note" id="metnote"></p>
+  </section>
+
+  <section class="card" id="memory">
+    <h2>Memory per instrument</h2>
+    <p class="lead">Bytes of cached keys and values for one instrument with a window of 128 trades. Int8 stores each number in one byte; sharing keys and values between attention heads (GQA) needs fewer notes per trade.</p>
+    <div id="c-mem"></div>
+    <details><summary>Table view</summary><div id="t-mem"></div></details>
+  </section>
+
+  <section class="card" id="cliff">
+    <h2>The cache cliff</h2>
+    <p class="lead">Time per answer as the number of instruments grows. Once all the caches no longer fit in the processor's fast memory, latency jumps. Smaller caches push the cliff out.</p>
+    <div class="row"><span>Access pattern</span><span class="seg" id="seg-pat"><button data-v="rr" class="on">Round robin</button><button data-v="skew">Skewed (a busy few)</button></span>
+      <span>Statistic</span><span class="seg" id="seg-stat"><button data-v="p50_ns" class="on">Median</button><button data-v="p99_ns">99th percentile</button></span></div>
+    <div id="c-cliff"></div>
+    <details><summary>Table view</summary><div id="t-cliff"></div></details>
+  </section>
+
+  <section class="card" id="bursts">
+    <h2>Staleness under bursts</h2>
+    <p class="lead">The busiest 10 minutes of a real day, replayed faster so the load is a fraction of what 4 workers can answer. With conflation on, a worker answers only the newest trade of each instrument that is waiting.</p>
+    <div class="cols two">
+      <div class="chart"><h3>99th percentile time to answer</h3><p class="cap">The slowest 1 in 100 answers.</p><div id="c-b1"></div></div>
+      <div class="chart"><h3>Answers that were already out of date</h3><p class="cap">A newer trade of the same instrument had arrived when the answer came out.</p><div id="c-b2"></div></div>
+    </div>
+    <details><summary>Table view</summary><div id="t-burst"></div></details>
+    <p class="note">Load 0.5 means a market about 360 times busier than the real day. At real speed the load is 0.14% and conflation would never trigger. Median of 5 repetitions.</p>
+  </section>
+
+  <footer>Numbers come from the project's own measured results on Binance Vision public market data (CC BY-NC-SA 4.0), shared with attribution under the same non-commercial licence. Not affiliated with or endorsed by Binance.</footer>
+</div>
+<div class="tip" id="tip"></div>
+<script>
+const DATA = /*DATA*/null;
+const $ = id => document.getElementById(id);
+const fmtNs = v => v >= 1e9 ? (v/1e9).toFixed(2)+' s' : v >= 1e6 ? (v/1e6).toFixed(v>=1e8?0:1)+' ms' : v >= 1e3 ? (v/1e3).toFixed(v>=1e5?0:1)+' µs' : Math.round(v)+' ns';
+const fmtN = v => v >= 1e6 ? (v/1e6).toFixed(1)+'M' : v >= 1e3 ? (v/1e3).toFixed(v>=1e4?0:1)+'k' : String(Math.round(v*10)/10);
+const tip = $('tip');
+function showTip(ev, html) { tip.innerHTML = html; tip.style.display = 'block';
+  tip.style.left = Math.min(ev.clientX + 16, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = Math.max(8, ev.clientY - tip.offsetHeight - 12) + 'px'; }
+const hideTip = () => { tip.style.display = 'none'; };
+function table(id, head, rows) { $(id).innerHTML = '<table><tr>' + head.map(h => `<th>${h}</th>`).join('') + '</tr>' + rows.map(r => '<tr>' + r.map(c => `<td>${c}</td>`).join('') + '</tr>').join('') + '</table>'; }
+function legend(items) { return '<div class="legend">' + items.map(s => `<span><i style="background:var(${s.color})"></i>${s.name}</span>`).join('') + '</div>'; }
+
+// Charts redraw at their real pixel width, so text stays a true 12px at any window size.
+const charts = [];
+function register(el, draw) { const i = charts.findIndex(c => c.el === el); if (i >= 0) charts.splice(i, 1); charts.push({el, draw, w: el.clientWidth}); draw(); }
+new ResizeObserver(() => { for (const c of charts) if (c.el.clientWidth !== c.w) { c.w = c.el.clientWidth; c.draw(); } }).observe(document.body);
+
+function lineChart(el, o) {
+  const W = Math.max(280, el.clientWidth), H = o.height || 270, L = 62, R = o.endLabels ? 118 : 16, T = 14, B = 42;
+  const all = o.series.flatMap(s => s.pts);
+  if (!all.length) { el.innerHTML = '<p class="note">No data.</p>'; return; }
+  const tx = o.logX ? Math.log10 : v => v, ty = o.logY ? Math.log10 : v => v;
+  const x0 = Math.min(...all.map(p => tx(p[0]))); let x1 = Math.max(...all.map(p => tx(p[0]))); if (x1 === x0) x1 = x0 + 1;
+  let y0 = o.logY ? Math.floor(Math.min(...all.map(p => ty(Math.max(p[1], 1))))) : 0, y1 = Math.max(...all.map(p => ty(p[1])));
+  if (o.logY) y1 = Math.ceil(y1); else { const p = Math.pow(10, Math.floor(Math.log10(y1 || 1))), f = (y1 || 1) / p; y1 = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; }
+  const X = v => L + (tx(v) - x0) / (x1 - x0) * (W - L - R), Y = v => T + (1 - (ty(Math.max(v, o.logY ? 1 : -1e99)) - y0) / (y1 - y0)) * (H - T - B);
+  let g = '';
+  const yt = o.logY ? Array.from({length: y1 - y0 + 1}, (_, i) => Math.pow(10, y0 + i)) : Array.from({length: 5}, (_, i) => y1 * i / 4);
+  for (const v of yt) g += `<line class="grid" x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${L-9}" y="${Y(v)+4}" text-anchor="end">${o.fmtY(v)}</text>`;
+  for (const v of o.xticks || []) g += `<text x="${X(v)}" y="${H-B+19}" text-anchor="middle">${o.fmtX(v)}</text><line class="axis" x1="${X(v)}" x2="${X(v)}" y1="${H-B}" y2="${H-B+5}"/>`;
+  g += `<line class="axis" x1="${L}" x2="${W-R}" y1="${H-B}" y2="${H-B}"/>`;
+  if (o.xlabel) g += `<text x="${(L+W-R)/2}" y="${H-4}" text-anchor="middle">${o.xlabel}</text>`;
+  for (const m of o.marks || []) g += `<line x1="${X(m.x)}" x2="${X(m.x)}" y1="${T}" y2="${H-B}" stroke="var(--muted)" stroke-dasharray="4 4"/><text x="${X(m.x)-6}" y="${T+11}" text-anchor="end">${m.label}</text>`;
+  for (const s of o.series) {
+    g += `<polyline fill="none" stroke="var(${s.color})" stroke-width="2.25" stroke-linejoin="round" stroke-linecap="round" points="${s.pts.map(p => X(p[0]).toFixed(1)+','+Y(p[1]).toFixed(1)).join(' ')}"/>`;
+    if (s.pts.length < 40) g += s.pts.map(p => `<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="3.5" fill="var(${s.color})" stroke="var(--card)" stroke-width="2"/>`).join('');
+  }
+  if (o.endLabels) {  // direct labels at the line ends, nudged apart
+    const ends = o.series.map(s => ({s, y: Y(s.pts[s.pts.length - 1][1])})).sort((a, b) => a.y - b.y);
+    for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i-1].y < 15) ends[i].y = ends[i-1].y + 15;
+    for (const e of ends) g += `<text x="${W-R+8}" y="${e.y+4}" style="fill:var(${e.s.color});font-weight:600">${e.s.name}</text>`;
+  }
+  el.innerHTML = (o.legend ? legend(o.series) : '') + `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}<line id="cx" class="axis" y1="${T}" y2="${H-B}" style="display:none"/><rect x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="transparent"/></svg>`;
+  const svg = el.querySelector('svg'), cx = svg.querySelector('#cx'), xs = [...new Set(all.map(p => p[0]))].sort((a, b) => a - b);
+  svg.addEventListener('mousemove', ev => {
+    const r = svg.getBoundingClientRect(), px = ev.clientX - r.left; let best = xs[0];
+    for (const v of xs) if (Math.abs(X(v) - px) < Math.abs(X(best) - px)) best = v;
+    cx.setAttribute('x1', X(best)); cx.setAttribute('x2', X(best)); cx.style.display = '';
+    const rows = o.series.map(s => { const p = s.pts.find(q => q[0] === best); return p ? `<span style="color:var(${s.color})">●</span> ${s.name}: <b>${o.fmtY(p[1])}</b>` : ''; }).filter(Boolean);
+    showTip(ev, `<b>${o.fmtTip(best)}</b><br>${rows.join('<br>')}`);
+  });
+  svg.addEventListener('mouseleave', () => { hideTip(); cx.style.display = 'none'; });
+}
+
+// ---- hero stats ----
+const COL = ['--s1', '--s3', '--s2', '--s2', '--s4', '--s4'];
+$('stats').innerHTML = DATA.stats.map((s, i) => `<div class="stat" style="--c:var(${COL[i % COL.length]})"><b>${s[0]}</b><span>${s[1]}</span></div>`).join('');
+
+// ---- live metrics ----
+let runs = {};
+function parseStream(text) { const out = {};
+  for (const line of text.split('\n')) { if (!line.trim()) continue; let m; try { m = JSON.parse(line); } catch (e) { continue; } const k = m.run || 'stream'; (out[k] = out[k] || []).push(m); }
+  return out; }
+function loadRuns(rs) { runs = rs; $('run').innerHTML = Object.keys(rs).map(n => `<option>${n}</option>`).join(''); drawRun(); }
+function bucketRun(samples, nb) {
+  const t0 = Math.min(...samples.map(m => m.t_ms)), t1 = Math.max(...samples.map(m => m.t_ms)), span = Math.max(t1 - t0, 1e-6);
+  const b = Array.from({length: nb}, () => ({n: 0, w: 0, e50: 0, s50: 0, e99: 0, s99: 0, q: 0}));
+  for (const m of samples) { const i = Math.min(nb - 1, Math.floor((m.t_ms - t0) / span * nb)), x = b[i];
+    x.n++; x.w += m.window; x.e50 += m.e2e_p50 * m.window; x.s50 += m.step_p50 * m.window; x.e99 = Math.max(x.e99, m.e2e_p99); x.s99 = Math.max(x.s99, m.step_p99); x.q = Math.max(x.q, m.queue); }
+  return {span, b: b.map((x, i) => x.n ? {t: (i + 0.5) / nb * span / 1000, e50: x.e50 / x.w, e99: x.e99, s50: x.s50 / x.w, s99: x.s99, q: x.q} : null).filter(Boolean)};
+}
+function drawRun() {
+  const samples = runs[$('run').value] || []; if (!samples.length) return;
+  const {b, span} = bucketRun(samples, 40), workers = new Set(samples.map(m => m.worker)).size, last = {};
+  for (const m of samples) last[m.worker] = m;
+  const sum = k => Object.values(last).reduce((a, m) => a + m[k], 0), handled = sum('handled'), dropped = sum('dropped');
+  $('runinfo').textContent = `${workers} workers · ${(span/1000).toFixed(2)} s · ${fmtN(handled)} trades · ${(100*dropped/Math.max(handled,1)).toFixed(1)}% dropped · ${sum('lost')} samples lost`;
+  const sec = span / 1000, base = {fmtY: fmtNs, fmtX: v => v.toFixed(1)+' s', xticks: [0, .25, .5, .75, 1].map(f => f * sec), xlabel: 'time into the run', fmtTip: v => v.toFixed(2)+' s into the run', endLabels: false, legend: true};
+  const mk = (a, c, n1, n2) => [{name: n1, color: '--s1', pts: b.map(x => [x.t, x[a]])}, {name: n2, color: '--s2', pts: b.map(x => [x.t, x[c]])}];
+  register($('c-e2e'), () => lineChart($('c-e2e'), {...base, logY: true, series: mk('e50', 'e99', 'median', 'slowest worker, 99th percentile')}));
+  register($('c-step'), () => lineChart($('c-step'), {...base, logY: true, series: mk('s50', 's99', 'median', 'slowest worker, 99th percentile')}));
+  register($('c-q'), () => lineChart($('c-q'), {...base, fmtY: fmtN, series: [{name: 'trades waiting', color: '--s3', pts: b.map(x => [x.t, x.q])}]}));
+  $('metnote').textContent = 'The run is cut into 40 equal time slices. A slice\'s median is the trade-weighted mean of the workers\' window medians; its 99th percentile is the highest of the workers\'.';
+}
+$('run').onchange = drawRun;
+$('file').onchange = async e => { const f = e.target.files[0]; if (!f) return; const rs = parseStream(await f.text()); if (Object.keys(rs).length) loadRuns(rs); else alert('No metric lines found in that file.'); };
+loadRuns(parseStream(DATA.metrics));
+
+// ---- memory per instrument ----
+(function () {
+  const rows = DATA.memory.slice().sort((a, b) => b.bytes - a.bytes), max = rows[0].bytes, ord = max;
+  const el = $('c-mem');
+  register(el, () => {
+    const W = Math.max(320, el.clientWidth), rh = 38, L = Math.min(250, W * .38), R = 120, bw = W - L - R;
+    let g = '';
+    rows.forEach((r, i) => { const y = i * rh + 6, w = Math.max(3, r.bytes / max * bw), shrink = ord / r.bytes;
+      g += `<text x="${L-12}" y="${y+19}" text-anchor="end" style="fill:var(--text);font-size:13px">${r.label}</text>` +
+        `<rect x="${L}" y="${y+4}" width="${w}" height="22" rx="6" fill="var(--s1)" opacity="${i === rows.length - 1 ? 1 : .88}" data-i="${i}"/>` +
+        `<text x="${L+w+9}" y="${y+19}" style="fill:var(--text);font-weight:600;font-size:13px">${r.bytes.toLocaleString()} B</text>` +
+        (shrink > 1.05 ? `<text x="${W-4}" y="${y+19}" text-anchor="end" style="fill:var(--s3);font-weight:600;font-size:13px">${shrink.toFixed(1)}× smaller</text>` : ''); });
+    el.innerHTML = `<svg width="${W}" height="${rows.length*rh+10}" viewBox="0 0 ${W} ${rows.length*rh+10}">${g}</svg>`;
+    el.querySelectorAll('rect').forEach(n => { const r = rows[+n.dataset.i];
+      n.onmousemove = ev => showTip(ev, `<b>${r.label}</b><br>${r.bytes.toLocaleString()} bytes per instrument<br>${Math.floor(1073741824 / r.bytes).toLocaleString()} instruments per GiB<br>Quality (R², volatility / gap): ${r.note.replace('R² ', '')}`);
+      n.onmouseleave = hideTip; });
+  });
+  table('t-mem', ['Cache', 'Bytes per instrument', 'Instruments per GiB', 'Quality (R², volatility / gap)'], rows.map(r => [r.label, r.bytes.toLocaleString(), Math.floor(1073741824 / r.bytes).toLocaleString(), r.note.replace('R² ', '')]));
+})();
+
+// ---- cache cliff ----
+const CLIFF_SERIES = [['fp32', '--s1', 'fp32'], ['int8 per head', '--s2', 'int8 per head'], ['budget 64, fp32', '--s3', '64 trades, fp32'], ['budget 32, int8 trade', '--s4', '32 trades, int8']];
+let pat = 'rr', stat = 'p50_ns';
+function drawCliff() {
+  const series = CLIFF_SERIES.map(([m, c, n]) => ({name: n, color: c, pts: DATA.cliff.filter(r => r.pattern === pat && r.method === m).map(r => [r.instruments, r[stat]]).sort((a, b) => a[0] - b[0])}));
+  register($('c-cliff'), () => lineChart($('c-cliff'), {series, logX: true, logY: true, fmtY: fmtNs, fmtX: v => v >= 1000 ? v/1000+'k' : v, xticks: [1, 8, 64, 512, 5000], xlabel: 'instruments',
+    fmtTip: v => v.toLocaleString() + ' instruments', endLabels: true, height: 320, marks: pat === 'rr' && stat === 'p50_ns' ? [{x: 128, label: 'fp32 jumps at 128'}] : []}));
+  const xs = [...new Set(DATA.cliff.map(r => r.instruments))].sort((a, b) => a - b);
+  table('t-cliff', ['Instruments', ...series.map(s => s.name)], xs.map(x => [x, ...series.map(s => { const p = s.pts.find(q => q[0] === x); return p ? fmtNs(p[1]) : ''; })]));
+}
+function seg(id, set) { $(id).querySelectorAll('button').forEach(b => b.onclick = () => { $(id).querySelectorAll('button').forEach(x => x.classList.remove('on')); b.classList.add('on'); set(b.dataset.v); }); }
+seg('seg-pat', v => { pat = v; drawCliff(); }); seg('seg-stat', v => { stat = v; drawCliff(); }); drawCliff();
+
+// ---- bursts ----
+(function () {
+  const loads = [...new Set(DATA.burst.map(r => r.load))].sort((a, b) => a - b);
+  const pick = (conf, key) => loads.map(l => [l, DATA.burst.find(q => q.load === l && q.conflation === conf)[key]]);
+  const base = {xticks: loads, fmtX: v => v.toFixed(1), xlabel: 'load (1.0 = the most 4 workers can answer)', fmtTip: v => 'load ' + v, legend: true, height: 280};
+  const s = k => [{name: 'every trade answered', color: '--s2', pts: pick('off', k)}, {name: 'conflation on', color: '--s1', pts: pick('on', k)}];
+  register($('c-b1'), () => lineChart($('c-b1'), {...base, series: s('p99_ns'), logY: true, fmtY: fmtNs}));
+  register($('c-b2'), () => lineChart($('c-b2'), {...base, series: s('stale_pct'), fmtY: v => v.toFixed(0) + '%'}));
+  table('t-burst', ['Load', 'Conflation', 'Dropped', 'Median', '99th percentile', 'Stale answers'], DATA.burst.map(r => [r.load, r.conflation, r.dropped_pct.toFixed(1) + '%', fmtNs(r.p50_ns), fmtNs(r.p99_ns), r.stale_pct.toFixed(1) + '%']));
+})();
+
+// ---- theme ----
+const root = document.documentElement;
+try { const t = localStorage.getItem('nc-theme'); if (t) root.dataset.theme = t; } catch (e) {}
+const q = new URLSearchParams(location.search).get('theme'); if (q === 'light' || q === 'dark') root.dataset.theme = q;
+$('theme').onclick = () => { const cur = root.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  root.dataset.theme = cur === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('nc-theme', root.dataset.theme); } catch (e) {} };
+</script>
+</body>
+</html>

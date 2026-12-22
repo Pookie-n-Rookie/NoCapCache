@@ -3,7 +3,9 @@
 //
 //   burst_bench WEIGHTS EVENTS_DIR DAY [--seconds 600] [--max-events 1500000] [--workers 4] [--loads 0.5,0.8,1.0,1.3]
 //               [--assign hash|rr|balanced] [--format fp32|int8head|int8token] [--queue 4096] [--batch 1024] [--reps 1]
-//               [--cpus 2,4,6,8,10] [--producer-cpu 0] [--csv FILE] [--seed N]
+//               [--cpus 2,4,6,8,10] [--producer-cpu 0] [--csv FILE] [--seed N] [--metrics FILE] [--metrics-every 4096]
+//   --metrics writes the live metrics stream (one JSON line per worker per window) of the first repetition of every
+//   load and conflation setting, labelled "load<L>-on|off".
 //
 // 1. The busiest --seconds window of DAY (by number of trades) is found and its first --max-events trades are taken, in
 //    exchange time order, each with its instrument.
@@ -71,13 +73,17 @@ struct Outcome {
 };
 
 // rate: compression of the real timeline; 0 = saturated (everything due at the instant it is submitted).
-Outcome run_once(const nc::Weights& w, nc::ServerConfig cfg, const std::vector<Trade>& trades, const std::vector<nc::Token>& toks, double ns_per_real_ms, int producer_cpu) {
+Outcome run_once(const nc::Weights& w, nc::ServerConfig cfg, const std::vector<Trade>& trades, const std::vector<nc::Token>& toks, double ns_per_real_ms, int producer_cpu,
+                 const std::string& metrics_path = std::string(), const std::string& tag = std::string(), bool append = false) {
   Outcome o;
   cfg.record_capacity = trades.size();
   nc::ShardServer srv;
   std::string err;
   nc::pin_to_core(static_cast<unsigned>(producer_cpu));
+  if (!metrics_path.empty()) cfg.metrics_capacity = 8192;
   if (!srv.start(w, cfg, &err)) return std::fprintf(stderr, "start: %s\n", err.c_str()), o;
+  nc::MetricsWriter<nc::ShardServer> writer;
+  if (!metrics_path.empty() && !writer.start(srv, metrics_path, tag, append)) return std::fprintf(stderr, "cannot write %s\n", metrics_path.c_str()), o;
   const nc::Clock& clk = nc::Clock::global();
   const size_t n = trades.size(), T = toks.size();
   std::vector<uint64_t> due(n);
@@ -102,6 +108,7 @@ Outcome run_once(const nc::Weights& w, nc::ServerConfig cfg, const std::vector<T
   }
   srv.finish();
   o.run_seconds = static_cast<double>(clk.now_ns() - start) / 1e9;
+  writer.stop();
 
   // Per instrument: the due times of its trades in order, to count how many had arrived at any moment.
   size_t n_inst = 0;
@@ -149,7 +156,8 @@ int main(int argc, char** argv) {
   size_t seconds = 600, max_events = 1500000, workers = 4, queue = 4096, batch = 1024, reps = 1;
   std::vector<double> loads = {0.5, 0.8, 1.0, 1.3};
   std::vector<int> cpus = {2, 4, 6, 8, 10};
-  std::string assign_s = "balanced", fmt_s = "fp32", csv_path;
+  std::string assign_s = "balanced", fmt_s = "fp32", csv_path, metrics_path;
+  size_t metrics_every = 4096;
   int producer_cpu = 0;
   uint64_t seed = 1;
   for (int i = 4; i < argc; ++i) {
@@ -166,6 +174,8 @@ int main(int argc, char** argv) {
     else if (a == "--cpus" && i + 1 < argc) cpus = parse_ints(argv[++i]);
     else if (a == "--producer-cpu" && i + 1 < argc) producer_cpu = std::atoi(argv[++i]);
     else if (a == "--csv" && i + 1 < argc) csv_path = argv[++i];
+    else if (a == "--metrics" && i + 1 < argc) metrics_path = argv[++i];
+    else if (a == "--metrics-every" && i + 1 < argc) metrics_every = std::strtoull(argv[++i], nullptr, 10);
     else if (a == "--seed" && i + 1 < argc) seed = std::strtoull(argv[++i], nullptr, 10);
     else return std::fprintf(stderr, "unknown argument %s\n", a.c_str()), 2;
   }
@@ -261,6 +271,7 @@ int main(int argc, char** argv) {
   }
   std::printf("%zu workers (%s assignment, %s), queue %zu, conflation batch %zu; saturated rate %.0f trades/s\n\n", workers, assign_s.c_str(), fmt_s.c_str(), queue, batch, capacity);
 
+  bool metrics_started = false;  // the first run truncates the metrics file, later ones append
   FILE* csv = csv_path.empty() ? nullptr : std::fopen(csv_path.c_str(), "w");
   if (csv) std::fprintf(csv, "load,rep,conflation,offered_per_s,dropped_pct,lat_p50_ns,lat_p99_ns,lat_p999_ns,lat_max_ns,stale_answers_pct,mean_unreflected,max_unreflected,run_s,schedule_s\n");
   std::printf("%5s %3s %-5s %10s %8s | %9s %9s %9s %9s | %9s %10s %7s | %8s\n", "load", "rep", "confl", "offered/s", "dropped", "lat p50", "p99", "p99.9", "max", "stale ans", "mean unref", "max", "run/sched");
@@ -272,7 +283,12 @@ int main(int argc, char** argv) {
       for (int on = 0; on < 2; ++on) {
         nc::ServerConfig c = cfg;
         c.conflation = on ? nc::Conflation::Latest : nc::Conflation::Off;
-        const Outcome o = run_once(w, c, trades, toks, ns_per_real_ms, producer_cpu);
+        const bool log_metrics = !metrics_path.empty() && rep == 0;
+        if (log_metrics) c.metrics_every = metrics_every;
+        char tag[48];
+        std::snprintf(tag, sizeof tag, "load%.2f-%s", L, on ? "on" : "off");
+        const Outcome o = run_once(w, c, trades, toks, ns_per_real_ms, producer_cpu, log_metrics ? metrics_path : std::string(), tag, metrics_started);
+        if (log_metrics) metrics_started = true;
         if (!o.ok) return std::fprintf(stderr, "run lost trades\n"), 1;
         std::printf("%5.2f %3zu %-5s %10.0f %7.2f%% | %9s %9s %9s %9s | %8.2f%% %10.3f %7llu | %8.2f\n", L, rep, on ? "on" : "off", rate,
                     100.0 * static_cast<double>(o.dropped) / static_cast<double>(n), fmt_us(o.lat.percentile(50)).c_str(), fmt_us(o.lat.percentile(99)).c_str(),

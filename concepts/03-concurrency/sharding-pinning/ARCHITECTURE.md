@@ -49,7 +49,7 @@ One router plus W workers. The router is the only thread that submits (the queue
 
 ## How it is tested (oracle, differential checks, mutation checks)
 
-27 cases (`tests/shard_tests.cpp`; the last 10 are for conflation, see the conflation document). The first 17:
+35 cases (`tests/shard_tests.cpp`; 10 are for conflation, see the conflation document, and 8 for the metrics stream, see the showcase document). The first 17:
 - Assignment: the hash is fixed, in range and roughly even; round robin is exact; balanced spreads three heavy instruments over three workers and keeps the load within a limit; on a Zipf load balanced is never worse than hash or round robin.
 - Bad configurations (no workers, no instruments, too few cpus, balanced without load list, an unservable model) are refused with an error, and an engine failure inside a worker comes back as an error instead of a hang.
 - The oracle: a stream of 6,000 random trades over 23 instruments (one of them three times busier) is run once through a single ordinary engine and once through the sharded server, with 1, 3, 4 and 5 workers, three assignment rules, fp32, int8 per head and int8 per trade with a 48-trade budget, and queues of 4,096 and of 2 slots. Every instrument's last output must match bit for bit, and each worker's processed count must equal the number of trades it owns. Because any reordering changes the output, this also proves per-instrument order.

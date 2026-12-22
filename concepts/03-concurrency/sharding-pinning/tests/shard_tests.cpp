@@ -569,3 +569,215 @@ NC_TEST(logged_finish_times_are_real_and_never_go_backwards) {
     }
   }
 }
+
+// ---- metrics stream ----
+
+namespace {
+std::vector<MetricSample> drain_all(ShardServer& srv, size_t worker) {
+  std::vector<MetricSample> v;
+  MetricSample m;
+  while (srv.poll_metrics(worker, m)) v.push_back(m);
+  return v;
+}
+}  // namespace
+
+NC_TEST(metric_samples_add_up_to_what_the_worker_did) {
+  const Weights w = make_model(Cfg{}, 36);
+  ServerConfig cfg;
+  cfg.workers = 2;
+  cfg.instruments = 4;
+  cfg.metrics_every = 100;
+  cfg.metrics_capacity = 4096;
+  ShardServer srv;
+  std::string err;
+  NC_CHECK(srv.start(w, cfg, &err));
+  const auto stream = make_stream(4, 5030, 18);
+  feed(srv, stream);
+  srv.finish();
+  size_t total = 0;
+  for (size_t k = 0; k < 2; ++k) {
+    const auto v = drain_all(srv, k);
+    const uint64_t n = srv.stats(k).processed;
+    NC_CHECK_EQ(srv.metrics_lost(k), 0u);
+    NC_CHECK_EQ(v.size(), (n + 99) / 100);  // a full window every 100 trades plus the shorter last one
+    uint64_t window_sum = 0, prev_handled = 0, prev_t = 0;
+    for (const MetricSample& m : v) {
+      NC_CHECK_EQ(m.worker, static_cast<uint32_t>(k));
+      NC_CHECK(m.handled > prev_handled && m.t_ns >= prev_t);
+      NC_CHECK_EQ(m.window_trades, m.handled - prev_handled);
+      NC_CHECK(m.step_p50 > 0 && m.step_p50 <= m.step_p99 && m.step_p99 <= m.step_max);
+      NC_CHECK(m.e2e_p50 <= m.e2e_p99 && m.e2e_p99 <= m.e2e_max);
+      window_sum += m.window_trades;
+      prev_handled = m.handled, prev_t = m.t_ns;
+    }
+    NC_CHECK_EQ(window_sum, n);
+    NC_CHECK_EQ(v.back().processed, n);
+    total += n;
+  }
+  NC_CHECK_EQ(total, stream.size());
+}
+
+NC_TEST(a_full_metrics_ring_loses_samples_and_never_blocks_the_worker) {
+  const Weights w = make_model(Cfg{}, 37);
+  ServerConfig cfg;
+  cfg.workers = 1;
+  cfg.instruments = 2;
+  cfg.metrics_every = 10;
+  cfg.metrics_capacity = 8;  // nobody reads, so it fills after 8 samples
+  ShardServer srv;
+  std::string err;
+  NC_CHECK(srv.start(w, cfg, &err));
+  const auto stream = make_stream(2, 3000, 19);
+  feed(srv, stream);
+  srv.finish();  // would hang here if a full ring made the worker wait
+  NC_CHECK_EQ(srv.stats(0).processed, stream.size());
+  const auto v = drain_all(srv, 0);
+  NC_CHECK(v.size() <= 8 && v.size() >= 7);  // the ring keeps one slot free
+  NC_CHECK_EQ(v.size() + srv.metrics_lost(0), 300u);
+  NC_CHECK(srv.metrics_lost(0) > 250);
+}
+
+NC_TEST(metrics_are_off_by_default_and_need_the_timers) {
+  const Weights w = make_model(Cfg{}, 38);
+  for (int mode = 0; mode < 2; ++mode) {
+    ServerConfig cfg;
+    cfg.workers = 1;
+    cfg.instruments = 2;
+    if (mode == 0) cfg.metrics_every = 0;                       // not asked for
+    else cfg.metrics_every = 10, cfg.measure = false;           // asked for, but nothing is timed
+    ShardServer srv;
+    std::string err;
+    NC_CHECK(srv.start(w, cfg, &err));
+    feed(srv, make_stream(2, 500, 20));
+    srv.finish();
+    NC_CHECK_EQ(drain_all(srv, 0).size(), 0u);
+    NC_CHECK_EQ(srv.metrics_lost(0), 0u);
+  }
+}
+
+NC_TEST(the_json_line_has_every_field_and_the_run_label) {
+  MetricSample m;
+  m.worker = 3, m.queue_depth = 7, m.t_ns = 1500000, m.handled = 100, m.processed = 90, m.dropped = 10, m.window_trades = 40;
+  m.step_p50 = 11, m.step_p99 = 22, m.step_max = 33, m.e2e_p50 = 44, m.e2e_p99 = 55, m.e2e_max = 66, m.lost = 2;
+  const std::string plain = metric_json(m);
+  NC_CHECK_EQ(plain,
+              std::string("{\"worker\":3,\"t_ms\":1.500,\"queue\":7,\"handled\":100,\"processed\":90,\"dropped\":10,\"window\":40,"
+                          "\"step_p50\":11,\"step_p99\":22,\"step_max\":33,\"e2e_p50\":44,\"e2e_p99\":55,\"e2e_max\":66,\"lost\":2}"));
+  const std::string tagged = metric_json(m, "load0.8-on");
+  NC_CHECK(tagged.rfind("{\"run\":\"load0.8-on\",\"worker\":3,", 0) == 0);
+}
+
+NC_TEST(the_writer_puts_one_line_per_sample_in_a_file) {
+  const Weights w = make_model(Cfg{}, 39);
+  ServerConfig cfg;
+  cfg.workers = 2;
+  cfg.instruments = 4;
+  cfg.metrics_every = 50;
+  cfg.metrics_capacity = 4096;
+  ShardServer srv;
+  std::string err;
+  NC_CHECK(srv.start(w, cfg, &err));
+  MetricsWriter<ShardServer> writer;
+  const std::string path = "metrics_writer_test.jsonl";
+  NC_CHECK(writer.start(srv, path, "t"));
+  feed(srv, make_stream(4, 2000, 21));
+  srv.finish();
+  writer.stop();
+  size_t want = 0;
+  for (size_t k = 0; k < 2; ++k) want += (srv.stats(k).processed + 49) / 50;
+  NC_CHECK_EQ(writer.lines(), static_cast<uint64_t>(want));
+  std::FILE* f = std::fopen(path.c_str(), "rb");
+  NC_CHECK(f != nullptr);
+  size_t lines = 0;
+  char buf[1024];
+  while (std::fgets(buf, sizeof buf, f)) {
+    const std::string l = buf;
+    NC_CHECK(l.rfind("{\"run\":\"t\",\"worker\":", 0) == 0 && l.size() > 2 && l[l.size() - 2] == '}');
+    ++lines;
+  }
+  std::fclose(f);
+  std::remove(path.c_str());
+  NC_CHECK_EQ(lines, want);
+  MetricsWriter<ShardServer> bad;
+  NC_CHECK(!bad.start(srv, "/nonexistent-dir/x.jsonl"));
+}
+
+NC_TEST(metric_windows_start_afresh_and_measure_the_right_things) {
+  const Weights w = make_model(Cfg{}, 40);
+  ServerConfig cfg;
+  cfg.workers = 1;
+  cfg.instruments = 4;
+  cfg.metrics_every = 40;
+  cfg.metrics_capacity = 4096;
+  ShardServer srv;
+  std::string err;
+  NC_CHECK(srv.start(w, cfg, &err));
+  // Every trade is "due" at the start, so the time from due to answer keeps growing through the run.
+  const uint64_t start = Clock::global().now_ns();
+  uint32_t seq = 0;
+  for (const Trade& x : make_stream(4, 4000, 22)) {
+    const TradeEvent ev{x.inst, x.tok, seq++, start};
+    while (!srv.submit(ev)) {
+    }
+  }
+  srv.finish();
+  const auto v = drain_all(srv, 0);
+  NC_CHECK_EQ(v.size(), 100u);
+  bool max_ever_fell = false;
+  for (size_t i = 0; i < v.size(); ++i) {
+    NC_CHECK(v[i].e2e_p50 > v[i].step_max);  // the time since due includes far more than the step itself
+    if (i && v[i].step_max < v[i - 1].step_max) max_ever_fell = true;
+    // Every trade of a window is answered after every trade of the previous one, so its time-since-due is larger than
+    // anything in the previous window (10% slack for the histogram's bucket width). A window that kept the earlier ones
+    // would have a median far below the latest maximum.
+    if (i >= 10) NC_CHECK(v[i].e2e_p50 * 1.1 >= static_cast<double>(v[i - 1].e2e_max));
+  }
+  // A window that was not emptied would show a step maximum that can only grow. With real timing noise over 100 windows it falls.
+  NC_CHECK(max_ever_fell);
+}
+
+NC_TEST(metric_samples_count_trades_dropped_by_conflation) {
+  const Weights w = make_model(Cfg{}, 41);
+  ServerConfig cfg;
+  cfg.workers = 1;
+  cfg.instruments = 1;
+  cfg.conflation = Conflation::Latest;
+  cfg.queue_capacity = 8192;
+  cfg.metrics_every = 500;
+  cfg.metrics_capacity = 4096;
+  ShardServer srv;
+  std::string err;
+  NC_CHECK(srv.start(w, cfg, &err));
+  feed(srv, make_stream(1, 30000, 23));
+  srv.finish();
+  const auto v = drain_all(srv, 0);
+  NC_CHECK(!v.empty());
+  for (const MetricSample& m : v) NC_CHECK_EQ(m.processed + m.dropped, m.handled);
+  NC_CHECK_EQ(v.back().handled, uint64_t{30000});
+  NC_CHECK_EQ(v.back().dropped, srv.stats(0).dropped);
+  NC_CHECK_EQ(v.back().processed, srv.stats(0).processed);
+  NC_CHECK(v.back().dropped > 0 && v.back().processed < v.back().handled);
+}
+
+NC_TEST(each_worker_has_its_own_ring_and_its_own_lost_count) {
+  const Weights w = make_model(Cfg{}, 42);
+  ServerConfig cfg;
+  cfg.workers = 2;
+  cfg.instruments = 2;
+  cfg.assignment = Assignment::RoundRobin;  // instrument 0 -> worker 0, instrument 1 -> worker 1
+  cfg.metrics_every = 10;
+  cfg.metrics_capacity = 8;
+  ShardServer srv;
+  std::string err;
+  NC_CHECK(srv.start(w, cfg, &err));
+  std::vector<Trade> s;
+  for (const Trade& t : make_stream(2, 2000, 24)) s.push_back({t.inst, t.tok});
+  for (size_t i = 0; i < 30; ++i) s[i].inst = 0;       // worker 0 gets 3 samples' worth...
+  for (size_t i = 30; i < s.size(); ++i) s[i].inst = 1;  // ...worker 1 gets the rest and overflows its ring
+  feed(srv, s);
+  srv.finish();
+  NC_CHECK_EQ(srv.metrics_lost(0), 0u);
+  NC_CHECK(srv.metrics_lost(1) > 100);
+  NC_CHECK_EQ(drain_all(srv, 0).size(), 3u);
+  for (const MetricSample& m : drain_all(srv, 1)) NC_CHECK_EQ(m.worker, 1u);
+}

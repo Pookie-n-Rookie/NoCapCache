@@ -21,6 +21,7 @@
 #include "nc/conflate.hpp"
 #include "nc/engine.hpp"
 #include "nc/histogram.hpp"
+#include "nc/metrics.hpp"
 #include "nc/spsc_queue.hpp"
 
 namespace nc {
@@ -63,6 +64,8 @@ struct ServerConfig {
   Conflation conflation = Conflation::Off;
   size_t conflate_batch = 1024;       // most trades taken off the queue at once when conflating
   size_t record_capacity = 0;         // > 0: log every processed trade (up to this many per worker) in WorkerStats::log
+  size_t metrics_every = 0;           // > 0: each worker emits a MetricSample every this many trades (see metrics.hpp); needs measure
+  size_t metrics_capacity = 1024;     // samples each worker's ring can hold; a full ring loses samples, never blocks
 };
 
 // Statistics owned by one worker thread. Aligned so two workers never write to the same cache line.
@@ -106,7 +109,7 @@ class BasicShardServer {
     std::vector<size_t> count(cfg.workers, 0);
     for (size_t i = 0; i < cfg.instruments; ++i) slot_[i] = static_cast<uint32_t>(count[owner_[i]]++);
     for (size_t k = 0; k < cfg.workers; ++k) {
-      auto s = std::make_unique<Shard>(cfg.queue_capacity);
+      auto s = std::make_unique<Shard>(cfg.queue_capacity, cfg.metrics_capacity);
       s->n_local = count[k];
       shards_.push_back(std::move(s));
     }
@@ -143,6 +146,10 @@ class BasicShardServer {
   size_t queue_depth(size_t worker) const { return shards_[worker]->q.size_approx(); }
   // Trades the worker has dealt with so far (processed or dropped); safe to read while the server runs.
   uint64_t handled(size_t worker) const { return shards_[worker]->handled.load(std::memory_order_acquire); }
+  // Takes the oldest waiting metrics sample of a worker (any thread, but one at a time per worker). False if none.
+  bool poll_metrics(size_t worker, MetricSample& m) { return shards_[worker]->metrics.try_pop(m); }
+  // Samples a worker threw away because its ring was full.
+  uint64_t metrics_lost(size_t worker) const { return shards_[worker]->lost.load(std::memory_order_acquire); }
   // The latest model output for an instrument (valid after finish()). False if it never got a trade.
   bool last_output(uint32_t instrument, float out[2]) const {
     const Shard& s = *shards_[owner_[instrument]];
@@ -156,8 +163,10 @@ class BasicShardServer {
 
  private:
   struct Shard {
-    explicit Shard(size_t cap) : q(cap) {}
+    Shard(size_t cap, size_t mcap) : q(cap), metrics(mcap < 2 ? 2 : mcap) {}
     SpscQueue<TradeEvent, L> q;
+    SpscQueue<MetricSample, L> metrics;  // worker -> writer
+    alignas(64) std::atomic<uint64_t> lost{0};
     alignas(64) std::atomic<bool> done{false};
     std::atomic<int> state{0};  // 0 starting, 1 ready, 2 failed
     alignas(64) std::atomic<uint64_t> handled{0};
@@ -195,7 +204,24 @@ class BasicShardServer {
     float o[2];
     if (cfg_.record_capacity) st.log.reserve(cfg_.record_capacity);
     uint64_t handled = 0;
-    auto note = [&] { s.handled.store(++handled, std::memory_order_release); };
+    // metrics: percentiles of the window since the previous sample; a full ring costs one counter bump, never a wait
+    Histogram w_step, w_e2e;
+    uint64_t w_trades = 0, lost = 0;
+    const bool emit_metrics = cfg_.metrics_every > 0 && cfg_.measure;
+    auto emit = [&] {
+      MetricSample m;
+      m.worker = static_cast<uint32_t>(k), m.queue_depth = static_cast<uint32_t>(s.q.size_approx()), m.t_ns = clk.now_ns();
+      m.handled = handled, m.processed = st.processed, m.dropped = st.dropped, m.window_trades = w_trades;
+      m.step_p50 = w_step.percentile(50), m.step_p99 = w_step.percentile(99), m.step_max = w_step.max();
+      m.e2e_p50 = w_e2e.percentile(50), m.e2e_p99 = w_e2e.percentile(99), m.e2e_max = w_e2e.max();
+      m.lost = lost;
+      if (!s.metrics.try_push(m)) s.lost.store(++lost, std::memory_order_release);
+      w_step.reset(), w_e2e.reset(), w_trades = 0;
+    };
+    auto note = [&] {
+      s.handled.store(++handled, std::memory_order_release);
+      if (emit_metrics && handled % cfg_.metrics_every == 0) emit();
+    };
     auto process = [&](const TradeEvent& e) {
       const uint32_t i = slot_[e.instrument];
       const uint64_t t0 = cfg_.measure ? clk.now_ns() : 0;
@@ -208,6 +234,7 @@ class BasicShardServer {
         if (cfg_.measure) {
           st.step_ns.record(t1 - t0);
           st.e2e_ns.record(t1 > e.t_ns ? t1 - e.t_ns : 0);
+          if (emit_metrics) w_step.record(t1 - t0), w_e2e.record(t1 > e.t_ns ? t1 - e.t_ns : 0), ++w_trades;
         }
         if (st.log.size() < cfg_.record_capacity) st.log.push_back({e.seq, t1});
       }
@@ -257,6 +284,7 @@ class BasicShardServer {
         }
       }
     }
+    if (emit_metrics && handled % cfg_.metrics_every != 0) emit();  // the last, shorter window
 #ifdef __linux__
     st.cpu = sched_getcpu();
 #endif
