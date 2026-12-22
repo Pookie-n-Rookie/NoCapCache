@@ -1,13 +1,13 @@
 # Data pipeline
 
 ## What it is
-Scripts and readers that turn raw Binance trade files into a clean stream of events, one instrument at a time, without loading everything into memory.
+The tools that turn public Binance trade files into a clean stream of trades, one after another in time order, across many coins, without loading everything into memory.
 
 ## Why it exists
-(To be written when this concept is built.)
+The model needs real trades to learn from, and the engine needs a realistic stream to be tested on. Real files are large and messy, so they are checked, converted to a compact format, and merged carefully.
 
 ## How it connects
-Feeds the model training and every replay test.
+Feeds the model training and every replay test and benchmark.
 
 ## Status
-Not started.
+Design written. Not built.

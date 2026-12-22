@@ -1,11 +1,39 @@
 # Data pipeline: architecture
 
-Written before the code, updated afterwards with measured numbers only.
+Written before the code. Updated afterwards with measured numbers only.
 
 ## Purpose
-## Interfaces
-## Data layout and memory
-## Threading model
-## How it is tested (oracle, differential checks, mutation checks)
-## Expected result and what would count as a surprise
+Turn public Binance trade files into a clean, time-ordered stream of events across many instruments, using little memory.
+
+## Source
+- Binance public data files: futures aggregated trades, one zip per instrument per day, with a published checksum for each.
+- The exact columns are verified against a downloaded file before the converter is written. Expected: trade id, price, quantity, first and last trade id, time in milliseconds, and the buyer-is-maker flag.
+- Time resolution is milliseconds, so events inside one millisecond are ordered by trade id.
+- The data licence is non-commercial. Raw files stay local and are never committed.
+
+## Stages
+1. **Download** (script in tools/): fetch zip and checksum, verify, skip if already present.
+2. **Convert:** read the CSV from the zip as a stream and write a compact binary file per instrument per day: fixed-size records, a small header with a version, an instrument id, and a record count.
+3. **Merge:** a k-way merge over the per-instrument files produces one global time-ordered stream, holding only one record per file in memory.
+4. **Split:** earlier days train the model, later days test it. No instrument-day appears in both.
+5. **Scale-up (benchmark only):** replay real streams under extra fake instrument ids, shifted in time with a fixed seed so they do not tick in lockstep. Never used for prediction results.
+
+## Binary record
+Fixed width, no padding surprises, little endian. Fields: time, price as an integer number of ticks, quantity as an integer count of the smallest unit, side flag. The exact layout is fixed with a static check on size.
+
+## Memory rule
+Never load a whole day or a whole week. The Windows machine has little free RAM, so everything streams.
+
+## Testing
+- Oracle: read the same file with a plain simple parser and compare records one by one.
+- Merge test: compare the heap merge against sorting everything in memory on small inputs.
+- Round trip: convert, read back, compare.
+- Corrupt input: truncated file, bad checksum, zero rows, out-of-order rows.
+- Mutation checks on the merge and the ordering rule.
+
+## Known risks
+- Number of instruments and file sizes are not yet checked.
+- Millisecond timestamps limit how fine the timing tests can be; synthetic load covers that.
+
 ## Measured result
+(empty until built)

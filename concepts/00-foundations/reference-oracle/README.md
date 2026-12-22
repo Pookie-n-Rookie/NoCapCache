@@ -1,13 +1,13 @@
 # Reference oracle
 
 ## What it is
-A deliberately simple, slow version of each piece. Fast code is checked against it, so a speedup never hides a wrong answer.
+A deliberately simple, slow version of every fast component. It is easy to read and almost impossible to get wrong.
 
 ## Why it exists
-(To be written when this concept is built.)
+Fast code is easy to get subtly wrong. By running both versions on the same input and comparing, any speedup is proven to keep the right answer.
 
 ## How it connects
-Used by the tests of every concept.
+The tests of every other concept use it.
 
 ## Status
-Not started.
+Design written. Not built.
