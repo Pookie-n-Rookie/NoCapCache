@@ -45,8 +45,8 @@ export function Hero() {
   const jump = results.cliff.filter((r) => r.pattern === "rr" && r.method === "fp32");
   const at = (n: number) => jump.find((r) => r.instruments === n)!.p50;
   const stats = [
-    { to: smallest.bytes, fmt: (v: number) => `${Math.round(v).toLocaleString()} B`, label: `per instrument at the smallest setting, ${(baseline.bytes / smallest.bytes).toFixed(1)}× less than the ordinary fp32 cache`, c: "var(--s1)" },
-    { to: Math.floor(1073741824 / smallest.bytes), fmt: (v: number) => Math.round(v).toLocaleString(), label: "instruments per GiB of memory at that setting", c: "var(--s3)" },
+    { to: smallest.bytes, fmt: (v: number) => `${Math.round(v).toLocaleString("en-US")} B`, label: `per instrument at the smallest setting, ${(baseline.bytes / smallest.bytes).toFixed(1)}× less than the ordinary fp32 cache`, c: "var(--s1)" },
+    { to: Math.floor(1073741824 / smallest.bytes), fmt: (v: number) => Math.round(v).toLocaleString("en-US"), label: "instruments per GiB of memory at that setting", c: "var(--s3)" },
     { to: at(1), fmt: (v: number) => fmtNs(v), label: "median time to answer one trade for one instrument", c: "var(--s5)" },
     { to: at(128), fmt: (v: number) => fmtNs(v), label: "the same with 128 instruments taking turns: the cache cliff", c: "var(--s2)" },
   ];

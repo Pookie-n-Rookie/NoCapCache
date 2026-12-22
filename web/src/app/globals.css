@@ -32,7 +32,7 @@
 }
 
 html { scroll-behavior: smooth; scroll-padding-top: 76px; }
-body { background: var(--bg); color: var(--fg); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+body { overflow-x: clip; background: var(--bg); color: var(--fg); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
 svg text { fill: var(--muted); font-size: 12px; font-family: inherit; }
 .grid-line { stroke: var(--grid); } .axis-line { stroke: var(--line); }
 .katex { font-size: 1.12em; color: var(--fg); } .katex-display { margin: .5em 0; overflow-x: auto; overflow-y: hidden; }

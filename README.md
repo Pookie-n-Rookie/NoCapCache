@@ -23,6 +23,7 @@ Everything is measured, including the slowest cases, and the results are reporte
 
 ## Layout
 - `concepts/` one folder per idea, grouped by category, each with one ARCHITECTURE.md: a plain-language intro, a diagram and the design
+- `web/` is the showcase site (Next.js, static export): animated model and KV-cache walkthroughs, rendered formulas, a memory explorer and the measured charts. `cd web && npm install && npm run dev`, or `npm run build` for a static `out/` folder. `npm run sync` copies the measured result files into the site; no number is typed by hand
 - `concepts/06-showcase/dashboard.html` is the dashboard: one self-contained page, open it in a browser (no server)
 - `docs/` system design and glossary, plus final results
 - `tools/` data download and chart scripts
