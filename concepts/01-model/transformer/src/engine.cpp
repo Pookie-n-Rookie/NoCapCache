@@ -1,5 +1,6 @@
 #include "nc/engine.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 #include "engine_impl.hpp"
@@ -43,6 +44,7 @@ bool Engine::init(const Weights& w, size_t max_len, std::string* err) {
   if (max_len == 0 || max_len > 1u << 16) return set_err(err, "bad max_len"), false;
   const int d = static_cast<int>(w.d_model), heads = static_cast<int>(w.n_heads);
   const int hd = d / heads, ff = static_cast<int>(w.d_ff);
+  if (d > 512) return set_err(err, "d must be at most 512"), false;
   if (d % 8 || ff % 8 || hd % 8 || hd > 32) return set_err(err, "d, ff and head size must be multiples of 8 (head size at most 32)"), false;
   auto s = std::make_unique<State>();
   detail::Config& c = s->m.cfg;
@@ -79,7 +81,7 @@ bool Engine::init(const Weights& w, size_t max_len, std::string* err) {
   sc.x.assign(max_len * d, 0.f), sc.q.assign(max_len * d, 0.f), sc.v.assign(max_len * d, 0.f);
   sc.kt.assign(static_cast<size_t>(d) * sc.lpad, 0.f);
   sc.att.assign(d, 0.f), sc.hbuf.assign(d, 0.f), sc.fbuf.assign(ff, 0.f), sc.tmp.assign(3 * d, 0.f);
-  sc.sbuf.assign(max_len + 32, 0.f);
+  sc.sbuf.assign(std::max<size_t>(max_len, w.window) + 32, 0.f);
   s->mean.assign(w.y_mean.begin(), w.y_mean.end());
   s->stdev.assign(w.y_std.begin(), w.y_std.end());
   s_ = std::move(s);
@@ -122,6 +124,64 @@ bool Engine::predict_last(Impl impl, const Token* toks, size_t L, float* out) {
   std::vector<double> o(L * nt);
   detail::forward_ref(s_->m, toks, L, o.data());
   for (size_t k = 0; k < nt; ++k) out[k] = static_cast<float>(o[(L - 1) * nt + k]);
+  return true;
+}
+
+struct KvCache::Data {
+  detail::KvData kv;
+  const void* owner = nullptr;  // the engine state that made it; a cache from another model is refused
+};
+KvCache::KvCache() = default;
+KvCache::~KvCache() = default;
+KvCache::KvCache(KvCache&&) noexcept = default;
+KvCache& KvCache::operator=(KvCache&&) noexcept = default;
+size_t KvCache::tokens_seen() const { return d_ ? d_->kv.n : 0; }
+size_t KvCache::bytes() const {
+  if (!d_) return 0;
+  const detail::KvData& k = d_->kv;
+  return (k.kt.size() + k.v.size() + k.ks.size() + k.vs.size()) * sizeof(float) + k.kt8.size() + k.v8.size();
+}
+CacheFormat KvCache::format() const { return d_ ? d_->kv.fmt : CacheFormat::Fp32; }
+void KvCache::reset() {
+  if (d_) d_->kv.n = 0;
+}
+
+bool Engine::make_cache(KvCache& cache, CacheFormat fmt) const {
+  if (!s_) return false;
+  const detail::Config& c = s_->m.cfg;
+  auto d = std::make_unique<KvCache::Data>();
+  d->kv.cap = (static_cast<size_t>(c.window) + 7) / 8 * 8;
+  d->kv.fmt = fmt;
+  const size_t per_layer = static_cast<size_t>(c.d) * d->kv.cap;
+  if (fmt == CacheFormat::Fp32) {
+    d->kv.kt.assign(c.layers * per_layer, 0.f);
+    d->kv.v.assign(c.layers * per_layer, 0.f);
+  } else {
+    d->kv.gs = fmt == CacheFormat::Int8PerHead ? static_cast<size_t>(c.hd) : static_cast<size_t>(c.d);
+    d->kv.ng = static_cast<size_t>(c.d) / d->kv.gs;
+    d->kv.kt8.assign(c.layers * per_layer, 0);
+    d->kv.v8.assign(c.layers * per_layer, 0);
+    d->kv.ks.assign(c.layers * d->kv.ng * d->kv.cap, 0.f);
+    d->kv.vs.assign(c.layers * d->kv.ng * d->kv.cap, 0.f);
+  }
+  d->owner = s_.get();
+  cache.d_ = std::move(d);
+  return true;
+}
+
+bool Engine::step(KvCache& cache, const Token& tok, float* out) {
+  if (!s_ || !cache.d_ || cache.d_->owner != s_.get() || !out || !avx2_available()) return false;
+  if (!tokens_ok(s_->m.cfg, &tok, 1)) return false;
+  detail::step_avx2(s_->m, s_->sc, cache.d_->kv, tok, out);
+  return true;
+}
+
+bool Engine::forward_fake_quant(CacheFormat fmt, const Token* toks, size_t L, float* out) {
+  if (!s_ || L == 0 || L > s_->max_len || !toks || !out || !tokens_ok(s_->m.cfg, toks, L)) return false;
+  const int gs = fmt == CacheFormat::Fp32 ? 0 : (fmt == CacheFormat::Int8PerHead ? s_->m.cfg.hd : s_->m.cfg.d);
+  std::vector<double> o(L * s_->m.cfg.targets);
+  detail::forward_ref(s_->m, toks, L, o.data(), gs);
+  for (size_t i = 0; i < o.size(); ++i) out[i] = static_cast<float>(o[i]);
   return true;
 }
 

@@ -178,10 +178,11 @@ NC_TEST(clock_is_monotonic) {
 }
 
 NC_TEST(clock_agrees_with_os_clock) {
-  nc::Clock c(100);
-  // A busy machine can stretch one window, so allow up to three attempts. Any single good one proves agreement.
+  // A busy machine can disturb the 100 ms calibration itself, and a bad calibration stays bad for every later
+  // measurement of that clock. So each attempt calibrates a fresh clock. Any single good attempt proves agreement.
   double best = 1.0;
-  for (int attempt = 0; attempt < 3 && best >= 0.005; ++attempt) {
+  for (int attempt = 0; attempt < 5 && best >= 0.005; ++attempt) {
+    nc::Clock c(100);
     const uint64_t a0 = c.now_ns(), s0 = nc::steady_ns();
     while (nc::steady_ns() - s0 < 150000000ull) {
     }

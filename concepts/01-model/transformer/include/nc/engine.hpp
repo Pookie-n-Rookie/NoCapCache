@@ -24,6 +24,35 @@ enum class Impl { Reference, Avx2 };
 // True if this CPU can run the Avx2 implementation.
 bool avx2_available();
 
+// How cached keys and values are stored.
+//   Fp32          32-bit floats, exact.
+//   Int8PerHead   8-bit integers, one float scale per (trade, head, keys or values): 8 values share a scale.
+//   Int8PerToken  8-bit integers, one float scale per (trade, keys or values): all 32 values share a scale.
+enum class CacheFormat { Fp32, Int8PerHead, Int8PerToken };
+
+// Keys and values of the last `window` tokens of ONE instrument, for every layer. Create with Engine::make_cache.
+// Memory is allocated once, when the cache is made; stepping never allocates.
+class KvCache {
+ public:
+  KvCache();
+  ~KvCache();
+  KvCache(KvCache&&) noexcept;
+  KvCache& operator=(KvCache&&) noexcept;
+  KvCache(const KvCache&) = delete;
+  KvCache& operator=(const KvCache&) = delete;
+
+  bool valid() const { return d_ != nullptr; }
+  size_t tokens_seen() const;  // how many tokens have been fed in since creation or reset
+  size_t bytes() const;        // memory held by the cached keys and values (and their scales)
+  CacheFormat format() const;
+  void reset();               // forget everything (the memory is kept)
+
+ private:
+  friend class Engine;
+  struct Data;
+  std::unique_ptr<Data> d_;
+};
+
 class Engine {
  public:
   Engine();
@@ -48,6 +77,19 @@ class Engine {
   // Output at the final position only: n_targets floats. The last layer skips work for earlier positions,
   // so this is faster than forward_all but gives bit-identical numbers for that position.
   bool predict_last(Impl impl, const Token* toks, size_t L, float* out);
+
+  // Streaming mode. Makes an empty cache sized for this model (window rounded up to a multiple of 8).
+  bool make_cache(KvCache& cache, CacheFormat fmt = CacheFormat::Fp32) const;
+
+  // Feeds ONE new token and writes the model output for it (n_targets floats, standardised). The result is
+  // bit-for-bit what forward_all would give for this position if it were run over the instrument's whole
+  // history, but the work is one token, not the whole window. AVX2 only. Returns false, changing nothing
+  // (the cache is not advanced), for an unknown token value, an unmade cache, or a CPU without AVX2.
+  bool step(KvCache& cache, const Token& tok, float* out);
+
+  // Test and measurement aid, not a serving path: the double-precision reference with every key and value passed
+  // through the same quantise/dequantise as the int8 cache. The int8 cache must agree with this to float rounding.
+  bool forward_fake_quant(CacheFormat fmt, const Token* toks, size_t L, float* out);
 
   // Standardised output -> real units (log1p of mean |return in bps|, log1p of mean gap in ms).
   void to_real(const float* standardised, double* real) const;

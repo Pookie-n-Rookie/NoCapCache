@@ -73,6 +73,24 @@ int main(int argc, char** argv) {
       nc::print_summary("avx2        forward_all  L=" + std::to_string(L), h);
     }
   }
+  // Streaming with a cache: one token per call, window full.
+  if (nc::avx2_available()) {
+    for (nc::CacheFormat fmt : {nc::CacheFormat::Fp32, nc::CacheFormat::Int8PerHead, nc::CacheFormat::Int8PerToken}) {
+      nc::KvCache cache;
+      e.make_cache(cache, fmt);
+      float o[2];
+      for (size_t i = 0; i < 400; ++i) e.step(cache, t[i], o);  // fill the window and wrap the ring
+      size_t k = 0;
+      auto h = nc::run_closed_loop(clk, 200, 200000, [&] {
+        e.step(cache, t[k], o);
+        k = (k + 1) & 511;
+        sink = sink + o[0];
+      });
+      const char* name = fmt == nc::CacheFormat::Fp32 ? "fp32 " : (fmt == nc::CacheFormat::Int8PerHead ? "int8 per head " : "int8 per trade");
+      nc::print_summary(std::string("avx2 step, cache ") + name, h);
+      std::printf("    cache memory per instrument: %zu bytes\n", cache.bytes());
+    }
+  }
   (void)sink;
   return 0;
 }

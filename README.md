@@ -60,12 +60,12 @@ Tick a box when the task is done and checked.
 - [x] Parity with the Python model within the stated tolerance
 
 ### Phase 3: KV cache
-- [ ] Sliding-window cache, output identical to full recompute
-- [ ] Speedup measured
+- [x] Sliding-window cache, output identical to full recompute
+- [x] Speedup measured
 
 ### Phase 4: int8 cache
-- [ ] Quantized keys and values
-- [ ] Accuracy drift against memory saved
+- [x] Quantized keys and values
+- [x] Accuracy drift against memory saved
 
 ### Phase 5: page pool
 - [ ] Fixed-size pages from a shared pool

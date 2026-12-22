@@ -32,7 +32,27 @@ double gelu_tanh(double x) { return 0.5 * x * (1.0 + std::tanh(0.797884560802865
 
 }  // namespace
 
-void forward_ref(const Model& m, const Token* t, size_t L, double* out_all) {
+namespace {
+// Same arithmetic as quantize_group_avx2, then dequantised: what the int8 cache effectively stores.
+void fake_quant(double* v, int n, int gs) {
+  for (int g = 0; g < n; g += gs) {
+    float mx = 0.f;
+    for (int i = 0; i < gs; ++i) mx = std::max(mx, std::fabs(static_cast<float>(v[g + i])));
+    if (mx == 0.f) {
+      for (int i = 0; i < gs; ++i) v[g + i] = 0.0;
+      continue;
+    }
+    const float scale = mx / 127.0f, inv = 127.0f / mx;
+    for (int i = 0; i < gs; ++i) {
+      long q = std::lrintf(static_cast<float>(v[g + i]) * inv);
+      q = std::min(127L, std::max(-127L, q));
+      v[g + i] = static_cast<double>(static_cast<float>(q) * scale);
+    }
+  }
+}
+}  // namespace
+
+void forward_ref(const Model& m, const Token* t, size_t L, double* out_all, int group_size) {
   const Config& c = m.cfg;
   const int d = c.d;
   std::vector<double> x(L * d), h(d), qkv(3 * d), q(L * d), k(L * d), v(L * d), a(L * d), tmp(d), f(c.ff), g(d);
@@ -46,6 +66,7 @@ void forward_ref(const Model& m, const Token* t, size_t L, double* out_all) {
       layer_norm(&x[i * d], p.ln1_g, p.ln1_b, d, h.data());
       linear(h.data(), p.wqkv, p.bqkv, d, 3 * d, qkv.data());
       for (int e = 0; e < d; ++e) q[i * d + e] = qkv[e], k[i * d + e] = qkv[d + e], v[i * d + e] = qkv[2 * d + e];
+      if (group_size) fake_quant(&k[i * d], d, group_size), fake_quant(&v[i * d], d, group_size);
     }
     for (size_t i = 0; i < L; ++i) {
       const size_t jlo = i + 1 > static_cast<size_t>(c.window) ? i + 1 - c.window : 0;

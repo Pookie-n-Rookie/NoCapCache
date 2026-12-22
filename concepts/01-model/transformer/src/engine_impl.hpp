@@ -36,10 +36,28 @@ struct Scratch {
   std::vector<float> att, hbuf, fbuf, sbuf, tmp;
 };
 
-void forward_ref(const Model& m, const Token* t, size_t L, double* out_all);
+// Cached keys and values for one instrument. Layer l's keys are kt[l*d*cap ...] stored [d][cap] and its values
+// v[l*cap*d ...] stored [slot][d]; position p lives in slot p % cap.
+struct KvData {
+  size_t n = 0;    // tokens seen so far
+  size_t cap = 0;  // slots per layer, a multiple of 8, at least the attention window
+  CacheFormat fmt = CacheFormat::Fp32;
+  size_t gs = 0, ng = 0;  // int8: values sharing one scale, and number of such groups per vector (d / gs)
+  std::vector<float> kt, v;           // Fp32
+  std::vector<int8_t> kt8, v8;        // Int8: keys [layer][d][cap], values [layer][cap][d]
+  std::vector<float> ks, vs;          // Int8 scales: keys [layer][ng][cap], values [layer][cap][ng]
+};
+
+// Symmetric int8 quantisation of n floats (n a multiple of 8): scale = max|x| / 127, q = round-to-nearest-even(x / scale).
+// An all-zero input gives scale 0 and zeros.
+void quantize_group_avx2(const float* x, int n, int8_t* q, float* scale);
+
+// group_size 0: exact. Otherwise keys and values are fake-quantised in groups of group_size values.
+void forward_ref(const Model& m, const Token* t, size_t L, double* out_all, int group_size = 0);
 // Exposed so the tests can check the vector maths on its own.
 float exp_avx2(float x);
 float gelu_avx2(float x);
+void step_avx2(const Model& m, Scratch& s, KvData& kv, const Token& tok, float* out);
 void forward_avx2(const Model& m, Scratch& s, const Token* t, size_t L, size_t first_out, float* out);
 
 }  // namespace nc::detail

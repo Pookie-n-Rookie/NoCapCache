@@ -1,6 +1,7 @@
 // nc_parity WEIGHTS FIXTURE [--tol T]
 // Compares the C++ engine with outputs recorded from the PyTorch model.
 // Fixture: "NCPARITY", u32 chunks, u32 length, then tokens u8[chunks][length][4], then float32 expected[chunks][length][targets].
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -45,7 +46,9 @@ int main(int argc, char** argv) {
     return std::fprintf(stderr, "fixture truncated\n"), 1;
   std::fclose(f);
 
-  Diff ref_py, avx_py, avx_ref, last_exact;
+  Diff ref_py, avx_py, avx_ref, last_exact, stream_all, stream_py;
+  double trunc_sum = 0, trunc_max = 0;
+  size_t trunc_n = 0;
   std::vector<float> ref(L * nt), avx(L * nt), last(nt);
   const bool have_avx = nc::avx2_available();
   for (uint32_t c = 0; c < n; ++c) {
@@ -58,6 +61,26 @@ int main(int argc, char** argv) {
       for (size_t i = 0; i < L * nt; ++i) avx_py.add(avx[i], e[i], c * L * nt + i), avx_ref.add(avx[i], ref[i], c * L * nt + i);
       eng.predict_last(nc::Impl::Avx2, t, L, last.data());
       for (size_t k = 0; k < nt; ++k) last_exact.add(last[k], avx[(L - 1) * nt + k], k);
+      // streaming with a cache: every output must equal the full recompute over the whole history, bit for bit
+      nc::KvCache cache;
+      eng.make_cache(cache);
+      std::vector<float> one(nt);
+      const size_t win = eng.window();
+      for (uint32_t i = 0; i < L; ++i) {
+        if (!eng.step(cache, t[i], one.data())) return std::fprintf(stderr, "step refused input\n"), 1;
+        for (size_t k = 0; k < nt; ++k) {
+          stream_all.add(one[k], avx[i * nt + k], i);
+          stream_py.add(one[k], e[i * nt + k], i);
+        }
+        // What a server without a cache would answer: recompute over only the last `window` trades.
+        if (i + 1 >= win && win <= L) {
+          eng.predict_last(nc::Impl::Avx2, t + (i + 1 - win), win, last.data());
+          for (size_t k = 0; k < nt; ++k) {
+            const double dd = std::fabs(static_cast<double>(last[k]) - one[k]);
+            trunc_sum += dd, ++trunc_n, trunc_max = std::max(trunc_max, dd);
+          }
+        }
+      }
     }
   }
   std::printf("chunks=%u length=%u targets=%zu tolerance=%g (standardised units)\n", n, L, nt, tol);
@@ -67,7 +90,12 @@ int main(int argc, char** argv) {
     std::printf("max |avx2(float)      - python|  = %.3e\n", avx_py.max_abs);
     std::printf("max |avx2(float)      - reference| = %.3e\n", avx_ref.max_abs);
     std::printf("max |predict_last - forward_all last row| = %.3e (must be 0)\n", last_exact.max_abs);
-    ok = ok && avx_py.max_abs <= tol && avx_ref.max_abs <= tol && last_exact.max_abs == 0;
+    std::printf("streaming with cache: max |step - forward_all over the whole history| = %.3e (must be 0)\n", stream_all.max_abs);
+    std::printf("streaming with cache: max |step - python|                           = %.3e\n", stream_py.max_abs);
+    if (trunc_n)
+      std::printf("recompute of only the last %zu trades vs the cached stream: mean |diff| = %.3e, max = %.3e (standardised units, %zu values)\n",
+                  eng.window(), trunc_sum / static_cast<double>(trunc_n), trunc_max, trunc_n);
+    ok = ok && avx_py.max_abs <= tol && avx_ref.max_abs <= tol && last_exact.max_abs == 0 && stream_all.max_abs == 0 && stream_py.max_abs <= tol;
   } else {
     std::printf("avx2 not available on this CPU: only the reference was checked\n");
   }
