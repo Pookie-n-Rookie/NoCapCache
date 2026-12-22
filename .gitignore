@@ -1,0 +1,20 @@
+# data and downloads
+data/*
+!data/.gitkeep
+*.zip
+*.csv
+# builds
+build*/
+cmake-build-*/
+# python
+.venv/
+__pycache__/
+*.pyc
+# model checkpoints
+*.pt
+*.ckpt
+# personal notes
+learn.md
+**/learn.md
+# generated code graph (local only)
+graphify-out/
