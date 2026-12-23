@@ -1,6 +1,18 @@
-# NoCapCache: many small transformers, one cache budget
+<h1 align="center">NoCapCache</h1>
 
-A serving engine in C++20 that runs one small attention model for many trading instruments at once. It asks how little memory each instrument needs, and what shrinking that memory costs. The saved notes per instrument go from 65,536 bytes to 6,144, and prediction quality moves by less than 0.002 R-squared.
+<p align="center">
+  <b>Many small transformers, one cache budget.</b><br>
+  A C++ engine that serves one attention model to many trading instruments, and measures what it costs<br>
+  to shrink its memory: 65,536 bytes per instrument down to 6,144, with R-squared within 0.002.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/C%2B%2B-20-00599C?style=for-the-badge&labelColor=555555&logo=cplusplus&logoColor=white" alt="C++ 20">
+  <img src="https://img.shields.io/badge/SIMD-AVX2-7952B3?style=for-the-badge&labelColor=555555" alt="SIMD AVX2">
+  <img src="https://img.shields.io/badge/Python-offline_training-3776AB?style=for-the-badge&labelColor=555555&logo=python&logoColor=white" alt="Python offline training">
+  <img src="https://img.shields.io/badge/Next.js-3D_visualizer-000000?style=for-the-badge&labelColor=555555&logo=nextdotjs&logoColor=white" alt="Next.js 3D visualizer">
+  <img src="https://img.shields.io/badge/Data-public_market_data-64748B?style=for-the-badge&labelColor=555555" alt="Data public market data">
+</p>
 
 **Status:** the engine runs: KV cache, int8, shared key/value heads, page pool, sharding across cores and burst handling, measured on one laptop with one week of public trade data. A 3D site in [`web/`](web/) shows it and runs the trained model in the browser. Not production software, and not a trading system.
 
