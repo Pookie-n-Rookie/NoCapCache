@@ -8,7 +8,7 @@ The model needs real trades to learn from, and the engine needs a realistic stre
 
 Connects to: Feeds the model training and every replay test and benchmark.
 
-Status: not built.
+Status: done.
 
 Written before the code. Updated afterwards with measured numbers only.
 

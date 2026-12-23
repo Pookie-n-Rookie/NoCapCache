@@ -6,14 +6,16 @@
     "sync": "node scripts/sync-data.mjs",
     "dev": "npm run sync && next dev",
     "build": "npm run sync && next build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:model": "node scripts/check-model.mjs"
   },
   "dependencies": {
     "framer-motion": "^15.0.3",
     "katex": "^0.19.1",
     "next": "16.5.3",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",
@@ -21,6 +23,7 @@
     "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/three": "^0.188.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^5"
   }

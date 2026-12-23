@@ -1,0 +1,13 @@
+experiment,layout,threads,median,min,max,unit
+counters,packed,1,1.1003,1.0961,1.1185,ns_per_increment
+counters,padded,1,1.2380,1.2240,1.2758,ns_per_increment
+counters,packed,2,6.9303,5.9262,14.1808,ns_per_increment
+counters,padded,2,1.5767,1.5489,1.9565,ns_per_increment
+counters,packed,3,15.7861,14.4210,17.9713,ns_per_increment
+counters,padded,3,1.2542,1.2418,1.3849,ns_per_increment
+counters,packed,4,32.3254,9.2810,35.4537,ns_per_increment
+counters,padded,4,1.5403,1.3829,1.7968,ns_per_increment
+counters,packed,5,45.0622,16.8492,47.5104,ns_per_increment
+counters,padded,5,1.9124,1.6911,4.1174,ns_per_increment
+queue,packed,2,32.0481,29.4957,41.5121,million_items_per_s
+queue,padded,2,36.8229,36.2541,46.3013,million_items_per_s

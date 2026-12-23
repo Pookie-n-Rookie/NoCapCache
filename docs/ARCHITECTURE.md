@@ -1,6 +1,6 @@
 # System architecture
 
-Status: design only. Every number marked "to measure" is a question, not a claim. Diagrams are Mermaid and render on GitHub.
+Status: built. This page is the original design; numbers marked "to measure" were open questions then, and the measured results are in each concept's ARCHITECTURE.md. One difference from this design: there is no collector thread or output queue; each worker keeps its own outputs and timings, and an optional writer thread drains a metrics ring (see the showcase page). Diagrams are Mermaid and render on GitHub.
 
 ## 1. Goal and non-goals
 

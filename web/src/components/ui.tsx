@@ -11,19 +11,6 @@ export function Reveal({ children, delay = 0, className = "" }: { children: Reac
   );
 }
 
-export function Section({ id, kicker, title, lead, children }: { id: string; kicker: string; title: string; lead?: ReactNode; children: ReactNode }) {
-  return (
-    <section id={id} className="mx-auto max-w-[1180px] px-5 py-14 sm:px-8 sm:py-20">
-      <Reveal>
-        <p className="mb-2 font-mono text-xs uppercase tracking-[.18em] text-s1">{kicker}</p>
-        <h2 className="max-w-[24ch] text-3xl font-bold tracking-tight sm:text-5xl">{title}</h2>
-        {lead && <p className="mt-4 max-w-[68ch] text-base leading-relaxed text-muted sm:text-lg">{lead}</p>}
-      </Reveal>
-      <div className="mt-9">{children}</div>
-    </section>
-  );
-}
-
 export function Tex({ children, display = false }: { children: string; display?: boolean }) {
   const html = useMemo(() => katex.renderToString(children, { displayMode: display, throwOnError: false, output: "html" }), [children, display]);
   return <span dangerouslySetInnerHTML={{ __html: html }} />;

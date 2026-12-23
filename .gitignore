@@ -3,6 +3,8 @@ data/*
 !data/.gitkeep
 *.zip
 *.csv
+# measured result summaries are kept: the site and the docs are built from them
+!concepts/**/*.csv
 # builds
 build*/
 cmake-build-*/

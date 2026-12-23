@@ -6,7 +6,7 @@ The tiny AI that reads recent trades of one instrument and guesses what happens 
 
 Connects to: Uses the cache methods; trained by training-python.
 
-Status: done for Phase 2: Python model plus a C++ forward pass (reference and AVX2) that matches it. No cache yet; that is Phase 3.
+Status: done for Phase 2: Python model plus a C++ forward pass (reference and AVX2) that matches it. The KV cache that came later has its own page (`02-cache-methods/kv`).
 
 ## Purpose
 
@@ -21,7 +21,7 @@ flowchart LR
   T["Token<br/>4 small categories"] --> EM["Embeddings<br/>looked up and summed"]
   EM --> B1
   subgraph B1["Block 1 and Block 2, same shape"]
-    AT["Attention<br/>new query against<br/>cached keys and values"] --> N1["Add and normalise"] --> MLP["Small feed-forward layer"] --> N2["Add and normalise"]
+    N1["Normalise"] --> AT["Attention<br/>new query against<br/>cached keys and values"] --> A1["Add"] --> N2["Normalise"] --> MLP["Small feed-forward layer"] --> A2["Add"]
   end
   B1 --> HD["Output head"]
   HD --> PR["Prediction<br/>short-term volatility or trade intensity"]

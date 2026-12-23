@@ -6,7 +6,10 @@ export type BurstRow = { load: number; conflation: "off" | "on"; dropped: number
 export type ScaleRow = { assign: string; workers: number; sat_trades_per_s: number; speedup: number; efficiency: number; imbalance: number; step_p50_ns: number };
 export type EvictionRun = { r2_vol: number; r2_gap: number };
 
+export type Study = { day: string[]; rows: Record<string, unknown>[] } | null;
+
 export const results = raw as unknown as {
+  context: { transformer: Study; gru: Study };
   memory: MemoryRow[];
   burst: BurstRow[];
   cliff: CliffRow[];

@@ -51,7 +51,11 @@ for (const load of [...new Set(burstRaw.map((r) => r.load))].sort((a, b) => a - 
     burst.push({ load, conflation, dropped: m("dropped_pct"), p50: m("lat_p50_ns"), p99: m("lat_p99_ns"), stale: m("stale_answers_pct"), reps: sel.length });
   }
 
+// longer-history study: absent until that model has been compared
+const study = (name) => (fs.existsSync(C("01-model", "training-python", name)) ? json("01-model", "training-python", name) : null);
+
 const out = {
+  context: { transformer: study("context_results.json"), gru: study("context_gru_results.json") },
   memory,
   burst,
   cliff: csv("05-benchmarks", "cache-cliff", "cliff_results.csv").map((r) => ({ pattern: r.pattern, method: r.method, instruments: r.instruments, bytes: r.bytes_per_instrument, p50: r.p50_ns, p99: r.p99_ns })),

@@ -24,8 +24,8 @@ export function LineChart({ series, height = 300, logX, logY, xticks, fmtX, fmtY
   else if (yMin !== undefined) y1 = Math.ceil(y1 * 50) / 50;
   else { const p = Math.pow(10, Math.floor(Math.log10(y1 || 1))), f = (y1 || 1) / p; y1 = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; }
   if (logY && y1 === y0) y1 = y0 + 1;
-  const X = (v: number) => L + ((tx(v) - x0) / (x1 - x0)) * (W - L - R);
-  const Y = (v: number) => T + (1 - (ty(v) - y0) / (y1 - y0)) * (H - T - B);
+  const X = (v: number) => +(L + ((tx(v) - x0) / (x1 - x0)) * (W - L - R)).toFixed(1);
+  const Y = (v: number) => +(T + (1 - (ty(v) - y0) / (y1 - y0)) * (H - T - B)).toFixed(1);
   const yt = logY ? Array.from({ length: y1 - y0 + 1 }, (_, i) => Math.pow(10, y0 + i)) : Array.from({ length: 5 }, (_, i) => y0 + ((y1 - y0) * i) / 4);
   const xs = [...new Set(all.map((p) => p[0]))].sort((a, b) => a - b);
   const near = (px: number) => xs.reduce((b, v) => (Math.abs(X(v) - px) < Math.abs(X(b) - px) ? v : b), xs[0]);

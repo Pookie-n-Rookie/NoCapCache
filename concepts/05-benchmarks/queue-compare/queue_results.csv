@@ -1,0 +1,10 @@
+test,queue,work_ns,median_a,min_a,max_a,median_b,median_c,median_drop_pct,unit
+throughput,spsc,0,95.6846,92.0644,114.6709,,,,million_items_per_s
+throughput,mutex,0,11.3186,11.2651,11.4590,,,,million_items_per_s
+throughput,blocking,0,12.3959,12.2925,12.4266,,,,million_items_per_s
+bursts,spsc,0,68.351,60.671,91.263,24.127,114.175,0.0000,us_p50_p99_p999
+bursts,mutex,0,225.791,214.783,244.735,101.823,426.495,0.0000,us_p50_p99_p999
+bursts,blocking,0,236.799,225.407,239.487,104.831,286.975,0.0000,us_p50_p99_p999
+bursts,spsc,3000,6238.207,6221.823,6250.495,2985.983,6430.719,0.0000,us_p50_p99_p999
+bursts,mutex,3000,6205.439,6201.343,6262.783,2971.647,6316.031,0.0000,us_p50_p99_p999
+bursts,blocking,3000,6254.591,6250.495,6295.551,3004.415,6361.087,0.0000,us_p50_p99_p999

@@ -8,7 +8,7 @@ Averages hide the problems that matter in trading software. A system that is fas
 
 Connects to: Every benchmark and every latency chart uses it.
 
-Status: not built.
+Status: done.
 
 Written before the code. Updated afterwards with measured numbers only.
 

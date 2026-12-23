@@ -8,7 +8,7 @@ Fast code is easy to get subtly wrong. By running both versions on the same inpu
 
 Connects to: The tests of every other concept use it.
 
-Status: not built.
+Status: done.
 
 Written before the code. Updated afterwards with measured numbers only.
 
